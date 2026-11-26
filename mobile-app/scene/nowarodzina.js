@@ -18,42 +18,39 @@ import Checkbox from 'expo-checkbox';
 import Sidebar from '../scene/sidebar';
 import { getSessionUser, setSessionUser } from './session';
 
-const API_URL_DOLACZ = Platform.OS === 'web' 
-  ? 'http://localhost:5000/api/dolacz-rodzina' 
-  : 'http://10.0.2.2:5000/api/dolacz-rodzina';
+const API_BASE_URL = Platform.OS === 'web' 
+  ? 'http://localhost:5000' 
+  : 'http://10.0.2.2:5000';
 
-const API_URL_NOWA = Platform.OS === 'web' 
-  ? 'http://localhost:5000/api/nowa-rodzina' 
-  : 'http://10.0.2.2:5000/api/nowa-rodzina';
+const API_URL_DOLACZ = `${API_BASE_URL}/api/dolacz-rodzina`;
+const API_URL_NOWA = `${API_BASE_URL}/api/nowa-rodzina`;
+const API_URL_SPRAWDZ = `${API_BASE_URL}/api/rodzina`;
 
 export default function Nowarodzina({ navigation, route }) {
   const currentUser = route?.params?.user || getSessionUser();
   const userLogin = currentUser?.login || route?.params?.login || '';
 
   const [ifopen, setifopen] = useState(false);
+
+  // Tworzenie rodziny
   const [openTyp, setopenTyp] = useState(false);
-  const [valueTyp, setvalueTyp] = useState(null);
+  const [valueTyp, setvalueTyp] = useState('rodzina');
   const [itemTyp, setitemTyp] = useState([
     { label: 'Rodzina', value: 'rodzina' },
     { label: 'Współlokatorzy', value: 'wspollokatorzy' },
   ]);
-  const [openRola_W, setopenRola_W] = useState(false);
-  const [valueRola_W, setvalueRola_W] = useState(null);
-  const [itemRola_W, setitemRola_W] = useState([
-    { label: 'Administrator', value: 'admin' },
-    { label: 'Czlonek', value: 'czlonek' },
-  ]);
-  const [openRola_R, setopenRola_R] = useState(false);
-  const [valueRola_R, setvalueRola_R] = useState(null);
-  const [itemRola_R, setitemRola_R] = useState([
-    { label: 'Rodzic', value: 'rodzina' },
-    { label: 'Dziecko', value: 'dziecko' },
-  ]);
-
   const [kod, setkod] = useState(null);
+
+  // Dołączanie do rodziny
   const [kodWpisany, setKodWpisany] = useState('');
+  const [rodzinaZnaleziona, setRodzinaZnaleziona] = useState(null);
+  const [openRolaDolacz, setOpenRolaDolacz] = useState(false);
+  const [valueRolaDolacz, setValueRolaDolacz] = useState(null);
+  const [itemRolaDolacz, setItemRolaDolacz] = useState([]);
+
   const [komunikat, setKomunikat] = useState('');
   const [typ, setTyp] = useState('error');
+  const [check, setcheck] = useState(false);
 
   const generujKod = () => {
     const losowyKod = Math.random().toString(36).substring(2, 8);
@@ -64,9 +61,63 @@ export default function Nowarodzina({ navigation, route }) {
     generujKod();
   };
 
-  const dolaczDoRodziny = async () => {
-    if (!kodWpisany) {
+  const sprawdzKodRodziny = async (kodDoSprawdzenia) => {
+    const kodDoWeryfikacji = (kodDoSprawdzenia !== undefined ? kodDoSprawdzenia : kodWpisany).trim();
+    if (!kodDoWeryfikacji) {
       setKomunikat('Wpisz kod rodziny!');
+      setTyp('error');
+      setRodzinaZnaleziona(null);
+      return;
+    }
+
+    try {
+      const response = await fetch(`${API_URL_SPRAWDZ}/${kodDoWeryfikacji}`);
+      const data = await response.json();
+
+      if (!response.ok) {
+        setKomunikat(data.error || 'Taka rodzina nie istnieje!');
+        setTyp('error');
+        setRodzinaZnaleziona(null);
+        setValueRolaDolacz(null);
+      } else {
+        setRodzinaZnaleziona(data);
+        setKomunikat('');
+        setValueRolaDolacz(null);
+        if (data.typ_rodziny === 'wspollokatorzy') {
+          setItemRolaDolacz([
+            { label: 'Administrator', value: 'admin' },
+            { label: 'Członek', value: 'czlonek' },
+          ]);
+        } else {
+          setItemRolaDolacz([
+            { label: 'Rodzic', value: 'rodzic' },
+            { label: 'Dziecko', value: 'dziecko' },
+          ]);
+        }
+      }
+    } catch (err) {
+      console.error('Błąd wyszukiwania:', err);
+      setKomunikat('Błąd połączenia z serwerem!');
+      setTyp('error');
+      setRodzinaZnaleziona(null);
+    }
+  };
+
+  const dolaczDoRodziny = async () => {
+    if (!kodWpisany.trim()) {
+      setKomunikat('Wpisz kod rodziny!');
+      setTyp('error');
+      return;
+    }
+
+    if (!rodzinaZnaleziona) {
+      setKomunikat('Najpierw sprawdź kod rodziny!');
+      setTyp('error');
+      return;
+    }
+
+    if (!valueRolaDolacz) {
+      setKomunikat('Wybierz rolę!');
       setTyp('error');
       return;
     }
@@ -77,17 +128,23 @@ export default function Nowarodzina({ navigation, route }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           login: userLogin,
-          kod_rodziny: kodWpisany,
+          kod_rodziny: kodWpisany.trim(),
+          rola: valueRolaDolacz,
         }),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        setKomunikat(data.error || 'Taka rodzina nie istnieje!');
+        setKomunikat(data.error || 'Błąd dołączania do rodziny!');
         setTyp('error');
       } else {
-        const updatedUser = { ...currentUser, kod_rodziny: kodWpisany };
+        const updatedUser = { 
+          ...currentUser, 
+          kod_rodziny: kodWpisany.trim(),
+          typ_mieszkanca: valueRolaDolacz,
+          id_rodziny: data.rodzina?.id_rodziny || currentUser?.id_rodziny,
+        };
         setSessionUser(updatedUser);
         setKomunikat('Dołączono do rodziny!');
         setTyp('poprawny');
@@ -109,17 +166,14 @@ export default function Nowarodzina({ navigation, route }) {
       return;
     }
 
-    const wybranaRola = valueTyp === 'rodzina' ? valueRola_R : valueRola_W;
-
     try {
       const response = await fetch(API_URL_NOWA, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           login: userLogin,
-          nazwa_rodziny: valueTyp || 'Nowa Rodzina',
+          nazwa_rodziny: valueTyp || 'rodzina',
           kod_rodziny: kod,
-          rola: wybranaRola || 'czlonek',
         }),
       });
 
@@ -129,7 +183,12 @@ export default function Nowarodzina({ navigation, route }) {
         setKomunikat(data.error || 'Błąd tworzenia rodziny');
         setTyp('error');
       } else {
-        const updatedUser = { ...currentUser, kod_rodziny: kod };
+        const updatedUser = { 
+          ...currentUser, 
+          kod_rodziny: kod,
+          typ_mieszkanca: 'admin',
+          id_rodziny: data.id_rodziny,
+        };
         setSessionUser(updatedUser);
         setKomunikat('Stworzono nową rodzinę!');
         setTyp('poprawny');
@@ -144,13 +203,13 @@ export default function Nowarodzina({ navigation, route }) {
     }
   };
 
-  const [check, setcheck] = useState(false);
   const [fontsLoaded] = useFonts({
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
   if (!fontsLoaded) {
     return <Text>błąd przy ładowaniu czcionki</Text>;
   }
+
   return (
     <ScrollView>
       <View style={styles.container}>
@@ -166,84 +225,97 @@ export default function Nowarodzina({ navigation, route }) {
             <Text style={styles.blackHeaderText}>Nowa rodzina</Text>
             <View style={styles.conteiner2}>
             <Checkbox
-            style={styles.checkboxStyle}
-            value={check}
-            onValueChange={setcheck}
-            color={check ? '#4e1f08de':'black'}
+              style={styles.checkboxStyle}
+              value={check}
+              onValueChange={(val) => {
+                setcheck(val);
+                setKomunikat('');
+                setRodzinaZnaleziona(null);
+                setValueRolaDolacz(null);
+              }}
+              color={check ? '#4e1f08de':'black'}
             />
             <Text style={styles.normalText}>Załóż nową rodzine</Text>
             </View>
-            {check===false ? (
+            {check === false ? (
             <View style={{ alignItems: 'center', width: '100%' }}>
-            <TextInput 
-              style={styles.inputText} 
-              placeholder="wpisz kod"
-              value={kodWpisany}
-              onChangeText={setKodWpisany}
-            />
-            <TouchableOpacity onPress={() => navigation.navigate('Profil')}>{/*onPress={dolaczDoRodziny} chwilowa zmiana zeby zobaczyc jak działa reszta aplikacji*/}
-              <Text style={styles.button2}> Potwierdź </Text>
-            </TouchableOpacity>
-            </View>
-            ) : (
-            <View style={{ alignItems: 'center', width: '100%' }}>
-            <Text style={styles.normalText}>Wybierz typ rodziny:</Text>
-            <View style={styles.dropdown}>
-              <DropDownPicker
-                open={openTyp}
-                value={valueTyp}
-                items={itemTyp}
-                setOpen={setopenTyp}
-                setValue={setvalueTyp}
-                setItems={setitemTyp}
-                style={styles.button3}
-                textStyle={styles.dropdownbutton}
-                placeholder="Wybierz Typ"
+              <TextInput 
+                style={styles.inputText} 
+                placeholder="wpisz kod"
+                value={kodWpisany}
+                onChangeText={(text) => {
+                  setKodWpisany(text);
+                  setRodzinaZnaleziona(null);
+                  setValueRolaDolacz(null);
+                  setKomunikat('');
+                  if (text.trim().length === 6) {
+                    sprawdzKodRodziny(text.trim());
+                  }
+                }}
               />
+              <TouchableOpacity onPress={() => sprawdzKodRodziny()} style={styles.button2}>
+                <Text style={styles.normalText}> Sprawdź kod </Text>
+              </TouchableOpacity>
+
+              {rodzinaZnaleziona && (
+                <View style={{ alignItems: 'center', width: '100%' }}>
+                  <Text style={[styles.blackHeaderText, { marginTop: 10, fontSize: 32 }]}>
+                    {rodzinaZnaleziona.typ_rodziny === 'wspollokatorzy' ? 'Współlokatorzy' : 'Rodzina'}
+                  </Text>
+
+                  <Text style={styles.normalText}>Wybierz role:</Text>
+                  <View style={styles.dropdown}>
+                    <DropDownPicker
+                      open={openRolaDolacz}
+                      value={valueRolaDolacz}
+                      items={itemRolaDolacz}
+                      setOpen={setOpenRolaDolacz}
+                      setValue={setValueRolaDolacz}
+                      setItems={setItemRolaDolacz}
+                      style={styles.button3}
+                      textStyle={styles.dropdownbutton}
+                      placeholder="Wybierz role"
+                      listMode="SCROLLVIEW"
+                    />
+                  </View>
+
+                  <TouchableOpacity onPress={dolaczDoRodziny} style={styles.button2}>
+                    <Text style={styles.normalText}> Potwierdź </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
-            <Text style={styles.normalText}>Wybierz role:</Text>
-            {valueTyp === 'rodzina' ? (
-              <View style={styles.dropdown}>
-                <DropDownPicker
-                  open={openRola_R}
-                  value={valueRola_R}
-                  items={itemRola_R}
-                  setOpen={setopenRola_R}
-                  setValue={setvalueRola_R}
-                  setItems={setitemRola_R}
-                  style={styles.button3}
-                  textStyle={styles.dropdownbutton}
-                  placeholder="Wybierz role"
-                />
-              </View>
             ) : (
+            <View style={{ alignItems: 'center', width: '100%' }}>
+              <Text style={styles.normalText}>Wybierz typ rodziny:</Text>
               <View style={styles.dropdown}>
                 <DropDownPicker
-                  open={openRola_W}
-                  value={valueRola_W}
-                  items={itemRola_W}
-                  setOpen={setopenRola_W}
-                  setValue={setvalueRola_W}
-                  setItems={setitemRola_W}
+                  open={openTyp}
+                  value={valueTyp}
+                  items={itemTyp}
+                  setOpen={setopenTyp}
+                  setValue={setvalueTyp}
+                  setItems={setitemTyp}
                   style={styles.button3}
                   textStyle={styles.dropdownbutton}
-                  placeholder="Wybierz role"
+                  placeholder="Wybierz Typ"
+                  listMode="SCROLLVIEW"
                 />
               </View>
-            )}
-            <Text style={styles.normalText}> Twój kod rodziny: </Text>
-            <TouchableOpacity onPress={zmianakodu} style={styles.button2}>
-              <Text style={styles.normalText}> pokaż kod </Text>
-            </TouchableOpacity>
-            {/*tu zostaje przekazany wygenerowny kod rodziny*/}
-            {kod !== null && (
-              <View style={{ alignItems: 'center' }}>
-                <Text style={styles.normalText}>{kod}</Text>
-                <TouchableOpacity onPress={stworzNowaRodzine}>
-                  <Text style={styles.button2}> Zatwierdź nową rodzinę </Text>
-                </TouchableOpacity>
-              </View>
-            )}
+
+              <Text style={styles.normalText}> Twój kod rodziny: </Text>
+              <TouchableOpacity onPress={zmianakodu} style={styles.button2}>
+                <Text style={styles.normalText}> pokaż kod </Text>
+              </TouchableOpacity>
+
+              {kod !== null && (
+                <View style={{ alignItems: 'center', width: '100%' }}>
+                  <Text style={styles.normalText}>{kod}</Text>
+                  <TouchableOpacity onPress={stworzNowaRodzine}>
+                    <Text style={styles.button2}> Zatwierdź nową rodzinę </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
             )}
 
@@ -355,10 +427,10 @@ const styles = StyleSheet.create({
     margin: 5,
   },
   dropdown: {
-    zIndex:998,
+    zIndex: 998,
     alignItems: 'center',
     textAlign: 'center',
-    justifycontent: 'center',
+    justifyContent: 'center',
     margin: 30,
   },
   error: {
@@ -379,15 +451,15 @@ const styles = StyleSheet.create({
     fontSize: 30,
     color: 'black',
     fontFamily: 'common font',
-    textAlgin: 'center',
+    textAlign: 'center',
   },
   button3:{
     fontSize: 30,
     backgroundColor:'#3a0e00bb',
-    alginItem:'center',
+    alignItems:'center',
     justifyContent: 'center',
     shadowColor: 'black',
-    shadowOffset:{width: 2, hight: 20},
+    shadowOffset:{width: 2, height: 20},
     shadowOpacity: 0.25,
     shadowRadius: 10,
   },

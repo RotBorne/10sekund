@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, ScrollView, Platform, Modal } from 'react-native';
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
 import Sidebar from "../scene/sidebar";
@@ -38,6 +38,7 @@ export default function Kalendarz({ navigation, route }) {
   const [ifopen, setifopen] = useState(false);
   const [zadaniaKalendarza, setZadaniaKalendarza] = useState([]);
   const [poczatekTygodnia, setPoczatekTygodnia] = useState(pobierzPoczatekTygodnia(new Date()));
+  const [wybraneZadanieKal, setWybraneZadanieKal] = useState(null);
 
   const [fontsLoaded] = useFonts({
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
@@ -64,6 +65,32 @@ export default function Kalendarz({ navigation, route }) {
   useEffect(() => {
     pobierzZadaniaKalendarza();
   }, [idRodziny]);
+
+  // Zmiana statusu wykonania zadania w kalendarzu
+  const zmienStatusZadaniaKal = async (idZadania, aktualnyStatus) => {
+    try {
+      await fetch(`${API_URL}/api/zadania/${idZadania}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ czy_wykonane: !aktualnyStatus }),
+      });
+      setZadaniaKalendarza((prev) =>
+        prev.map((z) =>
+          Number(z.id_zadania) === Number(idZadania)
+            ? { ...z, czy_wykonane: !aktualnyStatus }
+            : z
+        )
+      );
+      // Synchronizuj wybraneZadanieKal jeśli otwarte
+      setWybraneZadanieKal((prev) =>
+        prev && Number(prev.id_zadania) === Number(idZadania)
+          ? { ...prev, czy_wykonane: !aktualnyStatus }
+          : prev
+      );
+    } catch (err) {
+      console.error('Błąd zmiany statusu zadania:', err);
+    }
+  };
 
   const dniTygodniaNazwy = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
   const dniTygodnia = dniTygodniaNazwy.map((nazwa, index) => {
@@ -142,12 +169,24 @@ export default function Kalendarz({ navigation, route }) {
                         
                         {/* Lewa strona: Status + Nazwa */}
                         <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 }}>
-                          <Text style={{ fontSize: 22, marginRight: 8 }}>
-                            {zadanie.czy_wykonane ? '☑' : '☐'}
-                          </Text>
-                          <Text style={[styles.normalText, { marginTop: 0, fontSize: 25, flex: 1 }]}>
-                            {zadanie.nazwa_zadania}
-                          </Text>
+                          {/* Kwadracik — jednym kliknięciem zmienia status */}
+                          <TouchableOpacity
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            onPress={() => zmienStatusZadaniaKal(zadanie.id_zadania, zadanie.czy_wykonane)}
+                          >
+                            <Text style={{ fontSize: 22, marginRight: 8 }}>
+                              {zadanie.czy_wykonane ? '☑' : '☐'}
+                            </Text>
+                          </TouchableOpacity>
+                          {/* Tekst zadania — otwiera modal z opcjami */}
+                          <TouchableOpacity
+                            style={{ flex: 1 }}
+                            onPress={() => setWybraneZadanieKal(zadanie)}
+                          >
+                            <Text style={[styles.normalText, { marginTop: 0, fontSize: 25, flex: 1, textDecorationLine: zadanie.czy_wykonane ? 'line-through' : 'none', color: zadanie.czy_wykonane ? '#888' : 'black' }]}>
+                              {zadanie.nazwa_zadania}
+                            </Text>
+                          </TouchableOpacity>
                         </View>
 
                         {/* Prawa strona: Login */}
@@ -164,6 +203,54 @@ export default function Kalendarz({ navigation, route }) {
     </View>  
     </View> 
       {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)}/>:null}
+
+      {/* MODAL AKCJI NA ZADANIU W KALENDARZU */}
+      <Modal
+        visible={wybraneZadanieKal !== null}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setWybraneZadanieKal(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={[styles.blackHeaderText, { fontSize: 26, marginBottom: 18, textAlign: 'center' }]}>
+              {wybraneZadanieKal?.nazwa_zadania}
+            </Text>
+
+            {/* STATUS: WYKONANE / NIE WYKONANE */}
+            <View style={styles.rowModal}>
+              <Text style={styles.labelModal}>STATUS</Text>
+              <View style={styles.toggleContainer}>
+                <TouchableOpacity
+                  style={[styles.toggleButton, wybraneZadanieKal?.czy_wykonane && styles.toggleButtonActive]}
+                  onPress={() => wybraneZadanieKal && zmienStatusZadaniaKal(wybraneZadanieKal.id_zadania, true)}
+                >
+                  <Text style={[styles.toggleText, wybraneZadanieKal?.czy_wykonane && styles.toggleTextActive]}>
+                    WYKONANE
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.toggleButton, { borderLeftWidth: 2, borderColor: '#3a0e00' }, !wybraneZadanieKal?.czy_wykonane && styles.toggleButtonActive]}
+                  onPress={() => wybraneZadanieKal && zmienStatusZadaniaKal(wybraneZadanieKal.id_zadania, false)}
+                >
+                  <Text style={[styles.toggleText, !wybraneZadanieKal?.czy_wykonane && styles.toggleTextActive]}>
+                    NIE WYKONANE
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* ZAMKNIJ */}
+            <TouchableOpacity
+              style={[styles.menuButton, { width: '100%', marginTop: 18, height: 44, justifyContent: 'center' }]}
+              onPress={() => setWybraneZadanieKal(null)}
+            >
+              <Text style={[styles.normalText, { color: 'white', marginTop: 0, fontSize: 22, textAlign: 'center' }]}>Zamknij</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <StatusBar style="auto" />     
     </ScrollView>
   );
@@ -226,5 +313,59 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     margin: 5,
-  }
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBox: {
+    backgroundColor: '#f1d1b7',
+    borderRadius: 10,
+    padding: 24,
+    width: '85%',
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+  },
+  rowModal: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 8,
+  },
+  labelModal: {
+    fontSize: 22,
+    fontFamily: 'common font',
+    color: 'black',
+    fontWeight: 'bold',
+    flex: 1,
+  },
+  toggleContainer: {
+    flexDirection: 'row',
+    borderWidth: 2,
+    borderColor: '#3a0e00',
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  toggleButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    backgroundColor: '#f1d1b7',
+  },
+  toggleButtonActive: {
+    backgroundColor: '#3a0e00bb',
+  },
+  toggleText: {
+    fontSize: 18,
+    fontFamily: 'common font',
+    color: '#3a0e00',
+  },
+  toggleTextActive: {
+    color: 'white',
+    fontWeight: 'bold',
+  },
 });

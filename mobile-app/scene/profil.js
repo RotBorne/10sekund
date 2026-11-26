@@ -1,5 +1,15 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, TextInput, ScrollView, Platform } from 'react-native';
+import { 
+  StyleSheet, 
+  Text, 
+  View, 
+  ImageBackground, 
+  TouchableOpacity, 
+  TextInput, 
+  ScrollView, 
+  Platform,
+  Modal
+} from 'react-native';
 import { useFonts } from 'expo-font';
 import { useContext, useState, useEffect } from 'react';
 
@@ -33,7 +43,7 @@ const pobierzPoczatekTygodnia = (data) => {
   return new Date(d.setDate(roznica));
 };
 
-export default function ListaZakupow({ navigation, route }) {
+export default function Profil({ navigation, route }) {
   const context = useContext(ValueContext);
   const valueTyp = context ? context.valueTyp : 'Brak danych';
   const valueRola_R = context ? context.valueRola_R : 'Brak danych';
@@ -42,13 +52,13 @@ export default function ListaZakupow({ navigation, route }) {
   
   const [nazwaZadania, setNazwaZadania] = useState('');
   const [dataZadania, setDataZadania] = useState('');
-  const [czyWKalendarzu, setCzyWKalendarzu] = useState(false);
   
   const [zadania, setZadania] = useState([]);
   const [komunikat, setKomunikat] = useState('');
   const [poczatekTygodnia, setPoczatekTygodnia] = useState(pobierzPoczatekTygodnia(new Date()));
   const [pokazFormularz, setPokazFormularz] = useState(false);
-//tu pobiera id użytkownika albo testowo 1
+  const [wybraneZadanie, setWybraneZadanie] = useState(null);
+
   const currentUser = route?.params?.user || getSessionUser();
   const idUzytkownika = currentUser?.id_uzytkownika || route?.params?.id_uzytkownika || 1;
 
@@ -100,7 +110,7 @@ export default function ListaZakupow({ navigation, route }) {
     pobierzZadania();
   }, [idUzytkownika]);
 
-  // Funkcja dodająca zadanie
+  // Funkcja dodająca zadanie (domyślnie czy_w_kalendarzu: false, bez wyboru w formularzu)
   const dodajZadanie = async () => {
     if (!nazwaZadania.trim()) {
       setKomunikat('Wpisz nazwę zadania!');
@@ -130,16 +140,15 @@ export default function ListaZakupow({ navigation, route }) {
         body: JSON.stringify({
           nazwa_zadania: nazwaZadania.trim(),
           data_zadania: dataDoBazy,
-          czy_w_kalendarzu: czyWKalendarzu,
+          czy_w_kalendarzu: false,
           id_uzytkownika: idUzytkownika,
         }),
       });
 
-      if (response.ok) { //czysci jezeli odpowiedz serwera jest dobra
+      if (response.ok) {
         setNazwaZadania('');
         setDataZadania('');
-        setCzyWKalendarzu(false);
-        setKomunikat('Dodano zadanie!');
+        setKomunikat('');
         setPokazFormularz(false);
         pobierzZadania();
       } else {
@@ -151,20 +160,67 @@ export default function ListaZakupow({ navigation, route }) {
     }
   };
 
-  // Funkcja zmieniająca status zadania (wykonane / niewykonane)
-  const zmienStatusZadania = async (idZadania, aktualnyStatus) => {
+  // Aktualizacja statusu zadania (pola: czy_wykonane i/lub czy_w_kalendarzu)
+  const aktualizujZadanie = async (idZadania, pola) => {
     try {
       const response = await fetch(`${API_URL}/api/zadania/${idZadania}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ czy_wykonane: !aktualnyStatus }),
+        body: JSON.stringify(pola),
       });
 
       if (response.ok) {
-        pobierzZadania();
+        setZadania((prev) =>
+          prev.map((z) => (z.id_zadania === idZadania ? { ...z, ...pola } : z))
+        );
+        if (wybraneZadanie && wybraneZadanie.id_zadania === idZadania) {
+          setWybraneZadanie((prev) => ({ ...prev, ...pola }));
+        }
       }
     } catch (err) {
-      console.error('Błąd zmiany statusu:', err);
+      console.error('Błąd aktualizacji zadania:', err);
+    }
+  };
+
+  // Zmiana statusu wykonania jednym kliknięciem (np. z kwadracika)
+  const zmienStatusZadania = async (idZadania, aktualnyStatus) => {
+    await aktualizujZadanie(idZadania, { czy_wykonane: !aktualnyStatus });
+  };
+
+  // Usuwanie zadania
+  const usunZadanie = async (idZadania) => {
+    const id = idZadania || wybraneZadanie?.id_zadania || wybraneZadanie?.id;
+    if (!id) {
+      console.warn('Brak id zadania do usunięcia:', wybraneZadanie);
+      return;
+    }
+
+    try {
+      let response = await fetch(`${API_URL}/api/zadania/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      // Jeśli serwer nie obsługuje jeszcze DELETE (np. brak restartu procesu), próbujemy przez POST
+      if (!response.ok) {
+        response = await fetch(`${API_URL}/api/zadania/${id}/delete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (response.ok) {
+        setZadania((prev) => prev.filter((z) => Number(z.id_zadania) !== Number(id)));
+        setWybraneZadanie(null);
+        pobierzZadania();
+      } else {
+        const errJson = await response.json().catch(() => ({}));
+        console.error('Błąd usuwania zadania:', errJson);
+        alert(errJson.error || 'Błąd podczas usuwania zadania. Zrestartuj serwer Node.js!');
+      }
+    } catch (err) {
+      console.error('Błąd usuwania zadania:', err);
+      alert('Błąd połączenia z serwerem podczas usuwania zadania! Upewnij się, że serwer Node.js jest uruchomiony i zrestartowany.');
     }
   };
 
@@ -187,22 +243,16 @@ export default function ListaZakupow({ navigation, route }) {
 
         <View style={styles.body}>
           <Text style={styles.blackHeaderText}>Profil</Text>
-          {/*<Text style={styles.normalText}>
-            Typ rodziny: {valueTyp}
-          </Text>
-          <Text style={styles.normalText}>
-            Twoja rola: {valueRola_R}
-          </Text>
-            */}
+
           {/* NAGŁÓWEK ORAZ PRZYCISK DODAJ ZADANIE PO PRAWEJ */}
           <View style={{ width: '90%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginVertical: 10 }}>
             <Text style={[styles.blackHeaderText, { textAlign: 'left', width: 'auto', marginBottom: 0 }]}>Twoja lista:</Text>
             <TouchableOpacity 
               style={[styles.menuButton, { width: 'auto', paddingHorizontal: 15, height: 40, justifyContent: 'center' }]} 
-              onPress={() => setPokazFormularz(!pokazFormularz)}
+              onPress={() => setPokazFormularz(true)}
             >
               <Text style={[styles.normalText, { color: 'white', marginTop: 0, fontSize: 24 }]}>
-                {pokazFormularz ? 'Anuluj' : 'Dodaj zadanie'}
+                Dodaj zadanie
               </Text>
             </TouchableOpacity>
           </View>
@@ -217,39 +267,6 @@ export default function ListaZakupow({ navigation, route }) {
               <Text style={styles.normalText}>▶</Text>
             </TouchableOpacity>
           </View>
-
-          {/* FORMULARZ DODAWANIA ZADANIA */}
-          {pokazFormularz && (
-            <View style={{ width: '90%', backgroundColor: 'rgba(255,255,255,0.95)', borderWidth: 1, borderColor: '#313131', padding: 15, marginBottom: 15, alignItems: 'center' }}>
-              <TextInput
-                style={styles.inputText}
-                placeholder="podaj nazwę zadania"
-                placeholderTextColor="#666"
-                value={nazwaZadania}
-                onChangeText={(val) => setNazwaZadania(val)}
-              />
-              <TextInput
-                style={styles.inputText}
-                placeholder="podaj datę (DD-MM-YYYY)"
-                placeholderTextColor="#666"
-                value={dataZadania}
-                onChangeText={(val) => setDataZadania(val)}
-              />
-
-              <TouchableOpacity 
-                style={{ marginVertical: 5 }}
-                onPress={() => setCzyWKalendarzu(!czyWKalendarzu)}
-              >
-                <Text style={styles.normalText}>
-                  {czyWKalendarzu ? 'Ukryj w kalendarzu' : 'Pokaż w kalendarzu'}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity onPress={dodajZadanie}>
-                <Text style={styles.button2}>Zapisz Zadanie</Text>
-              </TouchableOpacity>
-            </View>
-          )}
 
           {komunikat !== '' && <Text style={styles.normalText}>{komunikat}</Text>}
 
@@ -271,25 +288,40 @@ export default function ListaZakupow({ navigation, route }) {
                   <Text style={[styles.normalText, { marginTop: 5, fontSize: 24, color: '#666' }]}>Brak zadań</Text>
                 ) : (
                   zadaniaDlaDnia.map((zadanie) => (
-                    <TouchableOpacity 
+                    <View 
                       key={zadanie.id_zadania} 
-                      onPress={() => zmienStatusZadania(zadanie.id_zadania, zadanie.czy_wykonane)}
+                      style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 4 }}
                     >
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 5 }}>
-                        <TouchableOpacity 
-                          onPress={() => zmienStatusZadania(zadanie.id_zadania, zadanie.czy_wykonane)}
-                          style={{ flex: 1 }}
+                      {/* Kliknięcie w mały kwadracik bezpośrednio zaznacza / odznacza zadanie */}
+                      <TouchableOpacity 
+                        onPress={() => zmienStatusZadania(zadanie.id_zadania, zadanie.czy_wykonane)}
+                        style={{ paddingRight: 10, paddingVertical: 4 }}
+                      >
+                        <Text style={{ fontSize: 28, color: zadanie.czy_wykonane ? '#025e07' : '#000' }}>
+                          {zadanie.czy_wykonane ? '☑' : '☐'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {/* Kliknięcie w treść zadania otwiera wyskakujące okienko */}
+                      <TouchableOpacity 
+                        onPress={() => setWybraneZadanie(zadanie)}
+                        style={{ flex: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+                      >
+                        <Text 
+                          style={[
+                            styles.normalText, 
+                            { marginTop: 0, flex: 1 }, 
+                            zadanie.czy_wykonane && { textDecorationLine: 'line-through', color: '#777' }
+                          ]}
                         >
-                          <Text style={[styles.normalText, { marginTop: 0 }, zadanie.czy_wykonane && { textDecorationLine: 'line-through', color: '#777' }]}>
-                            {zadanie.czy_wykonane ? '☑ ' : '☐ '} {zadanie.nazwa_zadania}
-                          </Text>
-                        </TouchableOpacity>
+                          {zadanie.nazwa_zadania}
+                        </Text>
 
                         {zadanie.czy_w_kalendarzu && (
-                          <Text style={{ fontSize: 20, marginLeft: 10 }}>🗒</Text>
+                          <Text style={{ fontSize: 22, marginLeft: 10 }}>🗒</Text>
                         )}
-                      </View>
-                    </TouchableOpacity>
+                      </TouchableOpacity>
+                    </View>
                   ))
                 )}
               </View>
@@ -297,6 +329,183 @@ export default function ListaZakupow({ navigation, route }) {
           })}
         </View> 
       </View> 
+
+      {/* WYSKAKUJĄCE OKIENKO: DODAJ ZADANIE (NAD WSZYSTKIM) */}
+      <Modal
+        visible={pokazFormularz}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setPokazFormularz(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={[styles.blackHeaderText, { fontSize: 32, marginBottom: 15 }]}>
+              Dodaj zadanie
+            </Text>
+            <TextInput
+              style={[styles.inputText, { width: '100%', marginVertical: 8 }]}
+              placeholder="podaj nazwę zadania"
+              placeholderTextColor="#666"
+              value={nazwaZadania}
+              onChangeText={(val) => setNazwaZadania(val)}
+            />
+            <TextInput
+              style={[styles.inputText, { width: '100%', marginVertical: 8 }]}
+              placeholder="podaj datę (DD-MM-YYYY)"
+              placeholderTextColor="#666"
+              value={dataZadania}
+              onChangeText={(val) => setDataZadania(val)}
+            />
+
+            <TouchableOpacity 
+              onPress={dodajZadanie} 
+              style={[styles.button2, { width: '100%', marginHorizontal: 0, marginTop: 15, marginBottom: 10 }]}
+            >
+              <Text style={[styles.normalText, { color: 'white', textAlign: 'center', marginTop: 0, fontSize: 24 }]}>
+                Zapisz Zadanie
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity 
+              onPress={() => setPokazFormularz(false)} 
+              style={styles.closeButton}
+            >
+              <Text style={[styles.normalText, { color: 'white', marginTop: 0, fontSize: 20 }]}>
+                Anuluj
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* WYSKAKUJĄCE OKIENKO: ZADANIE (STATUS, WSPÓLNY KALENDARZ, USUŃ - ZGODNIE ZE SZKICEM) */}
+      <Modal
+        visible={wybraneZadanie !== null}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setWybraneZadanie(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={[styles.blackHeaderText, { fontSize: 28, marginBottom: 20, textAlign: 'center' }]}>
+              {wybraneZadanie?.nazwa_zadania}
+            </Text>
+
+            {/* RZĄD 1: STATUS  [ WYKONANE | NIE WYKONANE ] */}
+            <View style={styles.rowModal}>
+              <Text style={styles.labelModal}>STATUS</Text>
+              <View style={styles.toggleContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.toggleButton,
+                    wybraneZadanie?.czy_wykonane && styles.toggleButtonActive,
+                  ]}
+                  onPress={() => wybraneZadanie && aktualizujZadanie(wybraneZadanie.id_zadania, { czy_wykonane: true })}
+                >
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      wybraneZadanie?.czy_wykonane && styles.toggleTextActive,
+                    ]}
+                  >
+                    WYKONANE
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.toggleButton,
+                    { borderLeftWidth: 2, borderColor: '#3a0e00' },
+                    !wybraneZadanie?.czy_wykonane && styles.toggleButtonActive,
+                  ]}
+                  onPress={() => wybraneZadanie && aktualizujZadanie(wybraneZadanie.id_zadania, { czy_wykonane: false })}
+                >
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      !wybraneZadanie?.czy_wykonane && styles.toggleTextActive,
+                    ]}
+                  >
+                    NIE WYKONANE
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* RZĄD 2: WSPÓLNY KALENDARZ  [ POKAŻ | UKRYJ ] — ukryty dla obowiązków rotacyjnych */}
+            {wybraneZadanie?.czas_powtarzania !== 'rotacyjne' && (
+            <View style={styles.rowModal}>
+              <Text style={styles.labelModal}>WSPÓLNY KALENDARZ</Text>
+              <View style={styles.toggleContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.toggleButton,
+                    wybraneZadanie?.czy_w_kalendarzu && styles.toggleButtonActive,
+                  ]}
+                  onPress={() => wybraneZadanie && aktualizujZadanie(wybraneZadanie.id_zadania, { czy_w_kalendarzu: true })}
+                >
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      wybraneZadanie?.czy_w_kalendarzu && styles.toggleTextActive,
+                    ]}
+                  >
+                    POKAŻ
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.toggleButton,
+                    { borderLeftWidth: 2, borderColor: '#3a0e00' },
+                    !wybraneZadanie?.czy_w_kalendarzu && styles.toggleButtonActive,
+                  ]}
+                  onPress={() => wybraneZadanie && aktualizujZadanie(wybraneZadanie.id_zadania, { czy_w_kalendarzu: false })}
+                >
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      !wybraneZadanie?.czy_w_kalendarzu && styles.toggleTextActive,
+                    ]}
+                  >
+                    UKRYJ
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            )}
+
+            {/* RZĄD 3: USUŃ — ukryty dla obowiązków rotacyjnych */}
+            {wybraneZadanie?.czas_powtarzania !== 'rotacyjne' && (
+            <View style={[styles.rowModal, { marginTop: 15 }]}>
+              <TouchableOpacity
+                style={styles.deleteButton}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                onPress={() => {
+                  const id = wybraneZadanie?.id_zadania || wybraneZadanie?.id;
+                  if (id) {
+                    usunZadanie(id);
+                  }
+                }}
+              >
+                <Text style={styles.deleteButtonText}>
+                  USUŃ
+                </Text>
+              </TouchableOpacity>
+            </View>
+            )}
+
+            {/* PRZYCISK ZAMKNIJ */}
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={() => setWybraneZadanie(null)}
+            >
+              <Text style={[styles.normalText, { color: 'white', marginTop: 0, fontSize: 20 }]}>
+                Zamknij
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)} /> : null}
       <StatusBar style="auto" />     
@@ -308,7 +517,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
-    minHeight:800,
+    minHeight: 800,
   },
   header: {
     width: '100%',
@@ -368,12 +577,13 @@ const styles = StyleSheet.create({
   inputText: {
     borderWidth: 2,
     borderColor: '#313131',
-    fontSize: 30,
+    fontSize: 26,
     color: 'black',
     fontFamily: 'common font',
     textAlign: 'center',
-    padding: 5,
+    padding: 8,
     margin: 5,
+    backgroundColor: '#fff',
   },
   menuButton: {
     fontSize: 30,
@@ -386,5 +596,87 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     margin: 5,
-  }
+  },
+  // Style dla wyskakujących okienek (modali)
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 15,
+  },
+  modalBox: {
+    width: '95%',
+    maxWidth: 520,
+    backgroundColor: '#f1d1b7',
+    borderWidth: 3,
+    borderColor: '#000',
+    padding: 20,
+    shadowColor: 'black',
+    shadowOffset: { width: 3, height: 3 },
+    shadowOpacity: 0.35,
+    shadowRadius: 6,
+    elevation: 10,
+  },
+  rowModal: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 10,
+    flexWrap: 'wrap',
+  },
+  labelModal: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    fontFamily: 'common font',
+    color: 'black',
+    marginRight: 10,
+  },
+  toggleContainer: {
+    flexDirection: 'row',
+    borderWidth: 2,
+    borderColor: '#000',
+    backgroundColor: '#fff',
+    overflow: 'hidden',
+  },
+  toggleButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toggleButtonActive: {
+    backgroundColor: '#3a0e00bb',
+  },
+  toggleText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    fontFamily: 'common font',
+    color: '#000',
+  },
+  toggleTextActive: {
+    color: '#fff',
+  },
+  deleteButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderWidth: 2,
+    borderColor: '#8B0000',
+    backgroundColor: '#ffdddd',
+  },
+  deleteButtonText: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    fontFamily: 'common font',
+    color: '#8B0000',
+  },
+  closeButton: {
+    backgroundColor: '#4e1f08de',
+    paddingVertical: 8,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    marginTop: 15,
+    width: '100%',
+  },
 });
