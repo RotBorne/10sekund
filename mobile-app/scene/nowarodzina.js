@@ -65,7 +65,7 @@ export default function Nowarodzina({ navigation, route }) {
   };
 
   const dolaczDoRodziny = async () => {
-    if (!kodWpisany) {
+    if (!kodWpisany.trim()) {
       setKomunikat('Wpisz kod rodziny!');
       setTyp('error');
       return;
@@ -77,7 +77,7 @@ export default function Nowarodzina({ navigation, route }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           login: userLogin,
-          kod_rodziny: kodWpisany,
+          kod_rodziny: kodWpisany.trim(),
         }),
       });
 
@@ -87,7 +87,11 @@ export default function Nowarodzina({ navigation, route }) {
         setKomunikat(data.error || 'Taka rodzina nie istnieje!');
         setTyp('error');
       } else {
-        const updatedUser = { ...currentUser, kod_rodziny: kodWpisany };
+        const updatedUser = {
+          ...currentUser,
+          kod_rodziny: kodWpisany.trim(),
+          id_rodziny: data.rodzina?.id_rodziny,
+        };
         setSessionUser(updatedUser);
         setKomunikat('Dołączono do rodziny!');
         setTyp('poprawny');
@@ -181,7 +185,7 @@ export default function Nowarodzina({ navigation, route }) {
               value={kodWpisany}
               onChangeText={setKodWpisany}
             />
-            <TouchableOpacity onPress={() => navigation.navigate('Profil')}>{/*onPress={dolaczDoRodziny} chwilowa zmiana zeby zobaczyc jak działa reszta aplikacji*/}
+            <TouchableOpacity onPress={dolaczDoRodziny}>
               <Text style={styles.button2}> Potwierdź </Text>
             </TouchableOpacity>
             </View>
