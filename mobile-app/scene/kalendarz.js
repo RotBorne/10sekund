@@ -3,12 +3,19 @@ import { StyleSheet,
     Text, 
     View, 
     TouchableOpacity, 
-    ScrollView } from 'react-native';
+    ScrollView, 
+    Platform 
+} from 'react-native';
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Checkbox from 'expo-checkbox';
 import Sidebar from "../scene/sidebar";
 import { getSessionUser } from './session';
+
+const API_URL = Platform.OS === 'web' 
+  ? 'http://localhost:5000' 
+  : 'http://10.0.2.2:5000';
 
 const formatujDateNaPL = (d) => {
   const dzien = String(d.getDate()).padStart(2, '0');
@@ -24,23 +31,6 @@ const formatujDateDoBazy = (d) => {
   return `${rok}-${miesiac}-${dzien}`;
 };
 
-const parsujDateZFormularza = (wartoscDaty) => {
-  if (!wartoscDaty) return '';
-  if (typeof wartoscDaty === 'string') {
-    const dopasowaniePl = wartoscDaty.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
-    if (dopasowaniePl) {
-      return `${dopasowaniePl[3]}-${dopasowaniePl[2]}-${dopasowaniePl[1]}`;
-    }
-    const dopasowanieIso = wartoscDaty.trim().match(/^(\d{4}-\d{2}-\d{2})/);
-    if (dopasowanieIso) {
-      return dopasowanieIso[1];
-    }
-  }
-  const d = new Date(wartoscDaty);
-  if (Number.isNaN(d.getTime())) return '';
-  return formatujDateDoBazy(d);
-};
-
 const pobierzPoczatekTygodnia = (data) => {
   const d = new Date(data);
   const dzienTygodnia = d.getDay();
@@ -48,15 +38,80 @@ const pobierzPoczatekTygodnia = (data) => {
   return new Date(d.setDate(roznica));
 };
 
-// Pomocnicza funkcja sprawdzająca czy zadanie cykliczne przypada na dany dzień
-const czyZadaniePasujeDoDnia = (zadanie, dataDniaObj, isoDataDnia) => {
+const parsujDatePL = (dataStr) => {
+  if (!dataStr || dataStr === 'Brak') return null;
+  const parts = dataStr.split('.');
+  if (parts.length !== 3) return null;
+  return new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
+};
+
+const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCzlonkow) => {
+  const pula = (item.uczestnicy && item.uczestnicy.length > 0) 
+    ? item.uczestnicy 
+    : (domyslnaListaCzlonkow.length > 0 ? domyslnaListaCzlonkow : ['Domownicy']);
+
+  if (!pula || pula.length === 0) return null;
+  if (pula.length === 1) return pula[0];
+
+  const przesuniecie = item.przesuniecieRotacji || 0;
+  const start = parsujDatePL(item.data);
+  
+  if (!start || item.typPowtarzania === 'jednorazowe') {
+    const idx = ((przesuniecie % pula.length) + pula.length) % pula.length;
+    return pula[idx];
+  }
+
+  const dzis = new Date(docelowaDataObj);
+  dzis.setHours(0, 0, 0, 0);
+  start.setHours(0, 0, 0, 0);
+
+  const msWDniu = 1000 * 60 * 60 * 24;
+  const roznicaDni = Math.floor((dzis - start) / msWDniu);
+
+  if (roznicaDni < 0) {
+    const idx = ((przesuniecie % pula.length) + pula.length) % pula.length;
+    return pula[idx];
+  }
+
+  let liczbaWystapien = 0;
+
+  if (item.typPowtarzania === 'codziennie') {
+    liczbaWystapien = roznicaDni;
+  } else if (item.typPowtarzania === 'co_ile_dni') {
+    const interwal = Math.max(1, parseInt(item.interwalDni, 10) || 1);
+    liczbaWystapien = Math.floor(roznicaDni / interwal);
+  } else if (item.typPowtarzania === 'dni_tygodnia' && Array.isArray(item.dniTygodnia) && item.dniTygodnia.length > 0) {
+    const mapaDni = {
+      'Niedziela': 0,
+      'Poniedziałek': 1,
+      'Wtorek': 2,
+      'Środa': 3,
+      'Czwartek': 4,
+      'Piątek': 5,
+      'Sobota': 6
+    };
+    const wybraneNumeryDni = item.dniTygodnia.map(d => mapaDni[d]);
+
+    let licznik = 0;
+    const tempDate = new Date(start);
+    while (tempDate < dzis) {
+      if (wybraneNumeryDni.includes(tempDate.getDay())) {
+        licznik++;
+      }
+      tempDate.setDate(tempDate.getDate() + 1);
+    }
+    liczbaWystapien = licznik;
+  }
+
+  const indeks = (((liczbaWystapien + przesuniecie) % pula.length) + pula.length) % pula.length;
+  return pula[indeks];
+};
+
+const czyZadaniePasujeDoDnia = (zadanie, dataDniaObj) => {
   if (!zadanie.data || zadanie.data === 'Brak') return false;
 
-  // Konwersja daty startowej zadania na obiekt Date
   const [dz, m, r] = zadanie.data.split('.');
   const dataStartuObj = new Date(`${r}-${m}-${dz}`);
-
-  // Jeśli dzień kalendarzowy jest wcześniejszy niż start zadania, pomijamy
   if (dataDniaObj < dataStartuObj) return false;
 
   const typ = zadanie.typPowtarzania || 'jednorazowe';
@@ -66,7 +121,7 @@ const czyZadaniePasujeDoDnia = (zadanie, dataDniaObj, isoDataDnia) => {
   }
 
   if (typ === 'codziennie') {
-    return true; // od daty startu w każda kolejna data
+    return true;
   }
 
   if (typ === 'co_ile_dni') {
@@ -93,39 +148,91 @@ export default function Kalendarz({ navigation, route }) {
 
   const storage_zadania = `@moje-zadania-${idUzytkownika}`;
   const storage_wspolne = `@wspolne-zadania-${kodRodziny}`;
+  const storage_czlonkowie = `@rodzina-czlonkowie-${kodRodziny}`;
 
   const [ifopen, setifopen] = useState(false);
   const [zadaniaKalendarza, setZadaniaKalendarza] = useState([]);
+  const [listaCzlonkow, setListaCzlonkow] = useState([]);
   const [poczatekTygodnia, setPoczatekTygodnia] = useState(pobierzPoczatekTygodnia(new Date()));
 
   const [fontsLoaded] = useFonts({
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
 
-  useEffect(() => {
-    const pobierzWszystkieZadaniaKalendarza = async () => {
-      try {
-        const [zapisaneIndywidualne, zapisaneWspolne] = await Promise.all([
-          AsyncStorage.getItem(storage_zadania),
-          AsyncStorage.getItem(storage_wspolne)
-        ]);
+  const pobierzWszystkieZadaniaKalendarza = async () => {
+    try {
+      const [zapisaneIndywidualne, zapisaneWspolne, zapisaniCzlonkowie] = await Promise.all([
+        AsyncStorage.getItem(storage_zadania),
+        AsyncStorage.getItem(storage_wspolne),
+        AsyncStorage.getItem(storage_czlonkowie)
+      ]);
 
-        let wszystkie = [];
-        if (zapisaneIndywidualne !== null) {
-          wszystkie = [...wszystkie, ...JSON.parse(zapisaneIndywidualne)];
-        }
-        if (zapisaneWspolne !== null) {
-          wszystkie = [...wszystkie, ...JSON.parse(zapisaneWspolne)];
-        }
-
-        const przefiltrowane = wszystkie.filter(zadanie => zadanie.czyWKalendarzu === true);
-        setZadaniaKalendarza(przefiltrowane);
-      } catch (error) {
-        console.error("Błąd podczas pobierania zadań kalendarza:", error);
+      if (zapisaniCzlonkowie) {
+        setListaCzlonkow(JSON.parse(zapisaniCzlonkowie));
       }
-    };
+
+      let wszystkie = [];
+      if (zapisaneIndywidualne !== null) {
+        const prywatne = JSON.parse(zapisaneIndywidualne).map(z => ({ ...z, isWspolne: false }));
+        wszystkie = [...wszystkie, ...prywatne];
+      }
+      if (zapisaneWspolne !== null) {
+        const wspolne = JSON.parse(zapisaneWspolne).map(z => ({ ...z, isWspolne: true }));
+        wszystkie = [...wszystkie, ...wspolne];
+      }
+
+      const przefiltrowane = wszystkie.filter(zadanie => zadanie.czyWKalendarzu === true);
+      setZadaniaKalendarza(przefiltrowane);
+    } catch (error) {
+      console.error("Błąd podczas pobierania zadań kalendarza:", error);
+    }
+  };
+
+  useEffect(() => {
     pobierzWszystkieZadaniaKalendarza();
-  }, [storage_zadania, storage_wspolne]);
+  }, [storage_zadania, storage_wspolne, storage_czlonkowie]);
+
+  const przelaczWykonaneWKalendarzu = async (item, dataWyswietlana, nowyStan) => {
+    if (!item.isWspolne) return; 
+
+    const bazoweId = item.oryginalneId || item.id;
+    
+    const zapisaneWspolne = await AsyncStorage.getItem(storage_wspolne);
+    if (zapisaneWspolne) {
+      let listaWspolnych = JSON.parse(zapisaneWspolne);
+      const czyIstniejeWspolne = listaWspolnych.some(z => z.id === bazoweId);
+
+      if (czyIstniejeWspolne) {
+        listaWspolnych = listaWspolnych.map(zadanie => {
+          if (zadanie.id === bazoweId) {
+            const wykorDni = zadanie.wykonaneDni || {};
+            return {
+              ...zadanie,
+              wykonaneDni: { ...wykorDni, [dataWyswietlana]: nowyStan }
+            };
+          }
+          return zadanie;
+        });
+        await AsyncStorage.setItem(storage_wspolne, JSON.stringify(listaWspolnych));
+
+        try {
+          await fetch(`${API_URL}/czas_wykonania`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id_uzytkownika: idUzytkownika,
+              nazwa_zadania: item.text,
+              data: dataWyswietlana
+            })
+          });
+        } catch (err) {
+          console.error('Błąd synchronizacji z tabelą czas_wykonania:', err);
+        }
+
+        pobierzWszystkieZadaniaKalendarza();
+      }
+    }
+  };
 
   const dniTygodniaNazwy = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
   const dniTygodnia = dniTygodniaNazwy.map((nazwa, index) => {
@@ -171,9 +278,6 @@ export default function Kalendarz({ navigation, route }) {
 
         <View style={styles.body}>
           <Text style={styles.blackHeaderText}>Kalendarz</Text>
-          <TouchableOpacity style={styles.buttonR} onPress={() => navigation.navigate('Harmonogram')}>
-            <Text style={styles.normalText}>Przełącz w tryb harmonogramu</Text>
-          </TouchableOpacity>
 
           <View style={styles.tydzienPasek}>
             <TouchableOpacity onPress={poprzedniTydzien} style={{ paddingHorizontal: 15 }}>
@@ -187,7 +291,7 @@ export default function Kalendarz({ navigation, route }) {
 
           {dniTygodnia.map((dzien) => {
             const zadaniaDlaDnia = zadaniaKalendarza.filter((z) => 
-              czyZadaniePasujeDoDnia(z, dzien.objDate, dzien.isoDate)
+              czyZadaniePasujeDoDnia(z, dzien.objDate)
             );
 
             return (
@@ -200,11 +304,38 @@ export default function Kalendarz({ navigation, route }) {
                 {zadaniaDlaDnia.length === 0 ? (
                   <Text style={styles.brakZadanText}>Brak zadań</Text>
                 ) : (
-                  zadaniaDlaDnia.map((zadanie, idx) => (
-                    <View key={`${zadanie.id}-${idx}`} style={styles.zadanieWiersz}>
-                      <Text style={styles.zadanieTresc}>• {zadanie.text}</Text>
-                    </View>
-                  ))
+                  zadaniaDlaDnia.map((zadanie, idx) => {
+                    const czyWykonane = zadanie.wykonaneDni ? !!zadanie.wykonaneDni[dzien.displayDate] : false;
+
+                    let wykonawcaWDniu = '';
+                    if (zadanie.isWspolne && zadanie.czyRotowac) {
+                      const aktualnaOsoba = obliczAktualnegoWykonawceNaDzien(zadanie, dzien.objDate, listaCzlonkow);
+                      if (aktualnaOsoba) {
+                        wykonawcaWDniu = aktualnaOsoba.startsWith('@') ? aktualnaOsoba : `@${aktualnaOsoba}`;
+                      }
+                    } else if (zadanie.isWspolne && zadanie.uczestnicy && zadanie.uczestnicy.length > 0) {
+                      wykonawcaWDniu = zadanie.uczestnicy.map(u => u.startsWith('@') ? u : `@${u}`).join(', ');
+                    }
+
+                    return (
+                      <View key={`${zadanie.id}-${idx}`} style={styles.zadanieWiersz}>
+                        {zadanie.isWspolne && (
+                          <Checkbox
+                            style={styles.checkboxStyle}
+                            value={czyWykonane}
+                            onValueChange={(val) => przelaczWykonaneWKalendarzu(zadanie, dzien.displayDate, val)}
+                            color={czyWykonane ? '#4e1f08de' : undefined}
+                          />
+                        )}
+                        <Text style={[styles.zadanieTresc, czyWykonane && zadanie.isWspolne && { textDecorationLine: 'line-through', color: '#777' }]}>
+                          {zadanie.text}
+                        </Text>
+                        {wykonawcaWDniu ? (
+                          <Text style={styles.autorTekstSzary}>{wykonawcaWDniu}</Text>
+                        ) : null}
+                      </View>
+                    );
+                  })
                 )}
               </View>
             );
@@ -259,12 +390,6 @@ const styles = StyleSheet.create({
     fontFamily: 'common font',
     textAlign: 'center',
   },
-  normalText: {    
-    fontSize: 22,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'left',
-  },
   normalTextMenu: {    
     fontSize: 22,
     color: 'black',
@@ -282,17 +407,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     margin: 5,
-  },
-  buttonR: {
-    backgroundColor: '#3a0e00bb',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 5,
-    margin: 5,
-    shadowColor: 'black',
-    shadowOffset: { width: 2, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3,
   },
   tydzienPasek: {
     flexDirection: 'row',
@@ -347,11 +461,27 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   zadanieWiersz: {
-    paddingVertical: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  checkboxStyle: {
+    width: 22,
+    height: 22,
+    marginRight: 8,
   },
   zadanieTresc: {
     fontSize: 20,
     color: 'black',
     fontFamily: 'common font',
+    flex: 1,
+  },
+  autorTekstSzary: {
+    fontSize: 18,
+    color: '#888888',
+    fontFamily: 'common font',
+    textAlign: 'right',
+    marginLeft: 10,
   },
 });

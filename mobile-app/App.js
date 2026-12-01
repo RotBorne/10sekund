@@ -13,7 +13,6 @@ import Statystyki from './scene/statystyki';
 import Ustawienia from './scene/ustawienia';
 import Sidebar from './scene/sidebar';
 import Kalendarz from './scene/kalendarz';
-import Harmonogram from './scene/harmonogram';
 
 const Stack=createNativeStackNavigator();
 
@@ -71,10 +70,6 @@ const [valueRola_R, setvalueRola_R] = useState('Brak danych');
         <Stack.Screen 
         name="Kalendarz"
         component={Kalendarz}
-        />
-        <Stack.Screen 
-        name="Harmonogram"
-        component={Harmonogram}
         />
       </Stack.Navigator>    
     </NavigationContainer>
