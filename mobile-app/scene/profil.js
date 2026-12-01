@@ -87,33 +87,8 @@ export default function Profil({ navigation , route}) {
   };
 
   useEffect(() => {
-    const wczytajZadania = async () => {
-      try {
-        const zapisaneZadania = await AsyncStorage.getItem(storage_zadania);
-        if (zapisaneZadania !== null) {
-          setZadania(JSON.parse(zapisaneZadania));
-        } else {
-          const domyslne = [
-            { text: 'dodaj nowe zadanie', id: '1', data: 'Brak', czyWKalendarzu: false, wykonane: false },
-            { text: 'dodaj drugie zadanie', id: '2', data: 'Brak', czyWKalendarzu: false, wykonane: false }
-          ];
-          setZadania(domyslne);
-          await AsyncStorage.setItem(storage_zadania, JSON.stringify(domyslne));
-        }
-      } catch (error) {
-        console.error('Błąd podczas wczytywania zadań', error);
-      }
-    };
-    wczytajZadania();
-  }, [storage_zadania]);
-
-  const szybkiZapis = async (nowaLista) => {
-    try {
-      await AsyncStorage.setItem(storage_zadania, JSON.stringify(nowaLista));
-    } catch (error) {
-      console.error('Błąd podczas zapisywania zadań!', error);
-    }    
-  };
+    pobierzZadania();
+  }, [idUzytkownika]);
 
   const [openAdd, setOpenAdd] = useState(false);
 

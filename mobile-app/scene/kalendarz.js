@@ -24,6 +24,23 @@ const formatujDateDoBazy = (d) => {
   return `${rok}-${miesiac}-${dzien}`;
 };
 
+const parsujDateZFormularza = (wartoscDaty) => {
+  if (!wartoscDaty) return '';
+  if (typeof wartoscDaty === 'string') {
+    const dopasowaniePl = wartoscDaty.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+    if (dopasowaniePl) {
+      return `${dopasowaniePl[3]}-${dopasowaniePl[2]}-${dopasowaniePl[1]}`;
+    }
+    const dopasowanieIso = wartoscDaty.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (dopasowanieIso) {
+      return dopasowanieIso[1];
+    }
+  }
+  const d = new Date(wartoscDaty);
+  if (Number.isNaN(d.getTime())) return '';
+  return formatujDateDoBazy(d);
+};
+
 const pobierzPoczatekTygodnia = (data) => {
   const d = new Date(data);
   const dzienTygodnia = d.getDay();
@@ -113,7 +130,7 @@ export default function Kalendarz({ navigation, route }) {
   const dniTygodniaNazwy = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
   const dniTygodnia = dniTygodniaNazwy.map((nazwa, index) => {
     const d = new Date(poczatekTygodnia);
-    d.setDate(d.getDate() + index);
+    d.setDate(poczatekTygodnia.getDate() + index);
     return {
       nazwa,
       objDate: new Date(d),
@@ -142,15 +159,15 @@ export default function Kalendarz({ navigation, route }) {
     return <Text>błąd przy ładowaniu czcionki</Text>;
   }
 
-  return (   
-    <ScrollView> 
+  return (
+    <ScrollView>
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
             <Text style={styles.normalTextMenu}>=</Text>
           </TouchableOpacity>
           <Text style={styles.whiteHeaderText}> Co Kto?</Text>
-        </View> 
+        </View>
 
         <View style={styles.body}>
           <Text style={styles.blackHeaderText}>Kalendarz</Text>
