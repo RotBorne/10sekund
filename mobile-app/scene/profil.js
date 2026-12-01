@@ -1,5 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, 
+import { 
+  StyleSheet, 
   Text, 
   View, 
   TouchableOpacity, 
@@ -8,7 +9,8 @@ import { StyleSheet,
   FlatList,
   Button,
   Switch,
-  Modal} from 'react-native';
+  Modal
+} from 'react-native';
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -21,16 +23,50 @@ const API_URL = Platform.OS === 'web'
   ? 'http://localhost:5000' 
   : 'http://10.0.2.2:5000';
 
-export default function Profil({ navigation , route}) {
+export default function Profil({ navigation, route }) {
   const currentUser = route?.params?.user || getSessionUser();
   const idUzytkownika = currentUser?.id_uzytkownika || route?.params?.id_uzytkownika || 1;
   const storage_zadania = `@moje-zadania-${idUzytkownika}`;
 
   const [ifopen, setifopen] = useState(false);
   const [zadania, setZadania] = useState([]);
-  
-  // Stan przechowujący ID zadania, którego szczegóły są aktualnie rozwinięte
   const [rozwinieteId, setRozwinieteId] = useState(null);
+
+  const [text, setText] = useState('');
+  const [dataZadania, setDataZadania] = useState('');
+  const [czyWKalendarzu, setCzyWKalendarzu] = useState(false);
+  const [openAdd, setOpenAdd] = useState(false);
+
+  const [fontsLoaded] = useFonts({
+    'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
+  });
+
+  // Funkcja szybkiego zapisu do AsyncStorage
+  const szybkiZapis = async (nowaLista) => {
+    try {
+      await AsyncStorage.setItem(storage_zadania, JSON.stringify(nowaLista));
+    } catch (e) {
+      console.error('Błąd podczas zapisywania zadań:', e);
+    }
+  };
+
+  // Pobieranie zadań z AsyncStorage przy starcie lub zmianie użytkownika
+  const pobierzZadania = async () => {
+    try {
+      const wczytaneZadania = await AsyncStorage.getItem(storage_zadania);
+      if (wczytaneZadania !== null) {
+        setZadania(JSON.parse(wczytaneZadania));
+      } else {
+        setZadania([]);
+      }
+    } catch (e) {
+      console.error('Błąd podczas pobierania zadań:', e);
+    }
+  };
+
+  useEffect(() => {
+    pobierzZadania();
+  }, [idUzytkownika]);
 
   const usunZadanie = (id) => {
     setZadania((poprzednieZadanie) => {
@@ -38,6 +74,10 @@ export default function Profil({ navigation , route}) {
       szybkiZapis(nowaLista);
       return nowaLista;
     });
+    // Jeśli usuwamy zadanie, które było rozwinięte, zamknij jego szczegóły
+    if (rozwinieteId === id) {
+      setRozwinieteId(null);
+    }
   };
 
   const przelaczWykonane = (id, nowyStan) => {
@@ -53,14 +93,9 @@ export default function Profil({ navigation , route}) {
     });
   };
 
-  const [text, setText] = useState('');
-  const [dataZadania, setDataZadania] = useState('');
-  const [czyWKalendarzu, setCzyWKalendarzu] = useState(false);
-
-  const dodajZadanie = (text) => {
-    if (text.trim() === '') return;
+  const dodajZadanie = (tresc) => {
+    if (tresc.trim() === '') return;
     
-    // Jeśli switch jest włączony i podano datę, używamy jej. W przeciwnym razie ustawiamy 'Brak'.
     let finalnaData = 'Brak';
     if (czyWKalendarzu && dataZadania.trim() !== '') {
       finalnaData = dataZadania.trim();
@@ -69,7 +104,7 @@ export default function Profil({ navigation , route}) {
     setZadania((poprzednie) => {
       const nowaLista = [
         {
-          text: text, 
+          text: tresc, 
           id: Math.random().toString(),
           data: finalnaData,
           czyWKalendarzu: czyWKalendarzu,
@@ -80,21 +115,12 @@ export default function Profil({ navigation , route}) {
       szybkiZapis(nowaLista);
       return nowaLista;
     });
+    
     setText('');
     setDataZadania('');
     setCzyWKalendarzu(false);
     setOpenAdd(false); 
   };
-
-  useEffect(() => {
-    pobierzZadania();
-  }, [idUzytkownika]);
-
-  const [openAdd, setOpenAdd] = useState(false);
-
-  const [fontsLoaded] = useFonts({
-    'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
-  });
 
   if (!fontsLoaded) {
     return <Text>błąd przy ładowaniu czcionki</Text>;
@@ -130,7 +156,7 @@ export default function Profil({ navigation , route}) {
         </View>
 
         <View style={{width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 10}}>
-          <Text style={styles.subtittle}>Moje zadania</Text>
+          <Text style={styles.subtittle}>Moja lista zadań</Text>
           <TouchableOpacity onPress={() => setOpenAdd(true)} style={styles.plusButton}>
             <Text style={styles.plusButtonText}>Dodaj nowe zadanie</Text>
           </TouchableOpacity>
@@ -145,14 +171,14 @@ export default function Profil({ navigation , route}) {
             const isRozwiniete = rozwinieteId === item.id;
             return (
               <View style={styles.zadanieItemContainer}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', width: '100%', paddingHorizontal: 10 }}>
                   <Checkbox
                     style={styles.checkboxStyle}
                     value={item.wykonane}
                     onValueChange={(val) => przelaczWykonane(item.id, val)}
-                    color={item.wykonane ? '#4e1f08de' : 'black'}
+                    color={item.wykonane ? '#4e1f08de' : undefined}
                   />
-                  <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)}>
+                  <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)} style={{flex: 1}}>
                     <Text style={[styles.itemList, item.wykonane && { textDecorationLine: 'line-through', color: '#777' }]}>
                       {item.text}
                     </Text>
@@ -198,12 +224,10 @@ export default function Profil({ navigation , route}) {
                 <Switch
                   value={czyWKalendarzu}
                   onValueChange={(val) => setCzyWKalendarzu(val)}
-                  trackColor={'#ffff'}
                   thumbColor={czyWKalendarzu ? '#b7f0d8d0' : '#d66d6dc4'}
                 />
               </View>
 
-              {/* Pole daty pojawia się warunkowo tylko wtedy, gdy switch jest włączony */}
               {czyWKalendarzu && (
                 <TextInput
                   style={styles.inputText}
@@ -233,7 +257,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
-    minHeight: 800,
   },
   header: {
     width: '100%',
@@ -363,9 +386,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#d9d9d9',
     borderWidth: 2,
     borderColor: 'black',
-    marginLeft: 30,
-    padding: 5,
+    padding: 8,
     marginTop: 4,
+    width: '90%',
   },
   subtittle: {
     fontSize: 25,
