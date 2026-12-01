@@ -1,12 +1,24 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, TextInput, ScrollView } from 'react-native';
+import { StyleSheet, 
+  Text, 
+  View,
+  TouchableOpacity,
+  ScrollView } from 'react-native';
 import { useFonts } from 'expo-font';
-import {useState} from 'react';
+import { useContext, useState } from 'react';
 
 import Sidebar from "../scene/sidebar";
+import { ValueContext } from '../context/typ';
 
 export default function ListaZakupow({navigation}) {
   const [ifopen,setifopen] = useState(false);
+  
+  const {
+      valueTyp, setvalueTyp,
+      valueRola_W, setvalueRola_W,
+      valueRola_R, setvalueRola_R
+    }=useContext(ValueContext);
+
   const [fontsLoaded] = useFonts({
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
@@ -24,6 +36,12 @@ export default function ListaZakupow({navigation}) {
       </View> 
     <View style={styles.body}>
       <Text style={styles.blackHeaderText}>Ustawienia</Text>
+      <Text style={styles.normalText}>
+        Typ rodziny: {valueTyp}
+      </Text>
+      <Text style={styles.normalText}>
+        Twoja rola: {valueTyp==='rodzina'?valueRola_R:valueRola_W}
+      </Text>
     </View>    
     </View> 
       {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)}/>:null}

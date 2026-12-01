@@ -1,12 +1,14 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { StyleSheet, 
+    Text, 
+    View, 
+    TouchableOpacity, 
+    ScrollView } from 'react-native';
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Sidebar from "../scene/sidebar";
-
-const API_URL = Platform.OS === 'web' 
-  ? 'http://localhost:5000' 
-  : 'http://10.0.2.2:5000';
+import { getSessionUser } from './session';
 
 const formatujDateNaPL = (d) => {
   const dzien = String(d.getDate()).padStart(2, '0');
@@ -29,7 +31,52 @@ const pobierzPoczatekTygodnia = (data) => {
   return new Date(d.setDate(roznica));
 };
 
+// Pomocnicza funkcja sprawdzająca czy zadanie cykliczne przypada na dany dzień
+const czyZadaniePasujeDoDnia = (zadanie, dataDniaObj, isoDataDnia) => {
+  if (!zadanie.data || zadanie.data === 'Brak') return false;
+
+  // Konwersja daty startowej zadania na obiekt Date
+  const [dz, m, r] = zadanie.data.split('.');
+  const dataStartuObj = new Date(`${r}-${m}-${dz}`);
+
+  // Jeśli dzień kalendarzowy jest wcześniejszy niż start zadania, pomijamy
+  if (dataDniaObj < dataStartuObj) return false;
+
+  const typ = zadanie.typPowtarzania || 'jednorazowe';
+
+  if (typ === 'jednorazowe') {
+    return zadanie.data === formatujDateNaPL(dataDniaObj);
+  }
+
+  if (typ === 'codziennie') {
+    return true; // od daty startu w każda kolejna data
+  }
+
+  if (typ === 'co_ile_dni') {
+    const interwal = parseInt(zadanie.interwalDni, 10);
+    if (!interwal || interwal <= 0) return false;
+    const roznicaCzasu = dataDniaObj - dataStartuObj;
+    const roznicaDni = Math.round(roznicaCzasu / (1000 * 60 * 60 * 24));
+    return roznicaDni >= 0 && roznicaDni % interwal === 0;
+  }
+
+  if (typ === 'dni_tygodnia') {
+    const nazwyDni = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
+    const nazwaDniaDnia = nazwyDni[dataDniaObj.getDay()];
+    return zadanie.dniTygodnia && zadanie.dniTygodnia.includes(nazwaDniaDnia);
+  }
+
+  return false;
+};
+
 export default function Kalendarz({ navigation, route }) {
+  const currentUser = route?.params?.user || getSessionUser();
+  const idUzytkownika = currentUser?.id_uzytkownika || route?.params?.id_uzytkownika || 1;
+  const kodRodziny = currentUser?.kod_rodziny || 'brak_kodu';
+
+  const storage_zadania = `@moje-zadania-${idUzytkownika}`;
+  const storage_wspolne = `@wspolne-zadania-${kodRodziny}`;
+
   const [ifopen, setifopen] = useState(false);
   const [zadaniaKalendarza, setZadaniaKalendarza] = useState([]);
   const [poczatekTygodnia, setPoczatekTygodnia] = useState(pobierzPoczatekTygodnia(new Date()));
@@ -38,23 +85,30 @@ export default function Kalendarz({ navigation, route }) {
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
 
-  const pobierzZadaniaKalendarza = async () => {
-    try {
-      const response = await fetch(`${API_URL}/api/zadania-kalendarz`);
-      const data = await response.json();
-      if (response.ok && Array.isArray(data)) {
-        setZadaniaKalendarza(data);
-      } else {
-        console.error("Błąd z serwera:", data.error);
-      }
-    } catch (error) {
-      console.error("Błąd podczas pobierania zadań kalendarza:", error);
-    }
-  };
-
   useEffect(() => {
-    pobierzZadaniaKalendarza();
-  }, []);
+    const pobierzWszystkieZadaniaKalendarza = async () => {
+      try {
+        const [zapisaneIndywidualne, zapisaneWspolne] = await Promise.all([
+          AsyncStorage.getItem(storage_zadania),
+          AsyncStorage.getItem(storage_wspolne)
+        ]);
+
+        let wszystkie = [];
+        if (zapisaneIndywidualne !== null) {
+          wszystkie = [...wszystkie, ...JSON.parse(zapisaneIndywidualne)];
+        }
+        if (zapisaneWspolne !== null) {
+          wszystkie = [...wszystkie, ...JSON.parse(zapisaneWspolne)];
+        }
+
+        const przefiltrowane = wszystkie.filter(zadanie => zadanie.czyWKalendarzu === true);
+        setZadaniaKalendarza(przefiltrowane);
+      } catch (error) {
+        console.error("Błąd podczas pobierania zadań kalendarza:", error);
+      }
+    };
+    pobierzWszystkieZadaniaKalendarza();
+  }, [storage_zadania, storage_wspolne]);
 
   const dniTygodniaNazwy = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
   const dniTygodnia = dniTygodniaNazwy.map((nazwa, index) => {
@@ -62,6 +116,7 @@ export default function Kalendarz({ navigation, route }) {
     d.setDate(d.getDate() + index);
     return {
       nazwa,
+      objDate: new Date(d),
       isoDate: formatujDateDoBazy(d),
       displayDate: formatujDateNaPL(d),
     };
@@ -92,69 +147,55 @@ export default function Kalendarz({ navigation, route }) {
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
-            <Text style={styles.normalText}>=</Text>
+            <Text style={styles.normalTextMenu}>=</Text>
           </TouchableOpacity>
           <Text style={styles.whiteHeaderText}> Co Kto?</Text>
         </View> 
 
         <View style={styles.body}>
-            <Text style={styles.blackHeaderText}>Kalendarz</Text>
+          <Text style={styles.blackHeaderText}>Kalendarz</Text>
+          <TouchableOpacity style={styles.buttonR} onPress={() => navigation.navigate('Harmonogram')}>
+            <Text style={styles.normalText}>Przełącz w tryb harmonogramu</Text>
+          </TouchableOpacity>
 
-            {/* PASEK PRZEŁĄCZANIA TYGODNIA */}
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 5 }}>
-              <TouchableOpacity onPress={poprzedniTydzien} style={{ paddingHorizontal: 15 }}>
-                <Text style={styles.normalText}>◀</Text>
-              </TouchableOpacity>
-              <Text style={styles.blackHeaderText}>{zakresEtykieta}</Text>
-              <TouchableOpacity onPress={nastepnyTydzien} style={{ paddingHorizontal: 15 }}>
-                <Text style={styles.normalText}>▶</Text>
-              </TouchableOpacity>
-            </View>
+          <View style={styles.tydzienPasek}>
+            <TouchableOpacity onPress={poprzedniTydzien} style={{ paddingHorizontal: 15 }}>
+              <Text style={styles.strzalkaText}>◀</Text>
+            </TouchableOpacity>
+            <Text style={styles.zakresText}>{zakresEtykieta}</Text>
+            <TouchableOpacity onPress={nastepnyTydzien} style={{ paddingHorizontal: 15 }}>
+              <Text style={styles.strzalkaText}>▶</Text>
+            </TouchableOpacity>
+          </View>
 
-            {/* WYŚWIETLANIE DNI TYGODNIA I ZADAŃ */}
-            {dniTygodnia.map((dzien) => {
-              const zadaniaDlaDnia = zadaniaKalendarza.filter((z) => {
-                if (!z.data_zadania) return false;
-                return z.data_zadania.substring(0, 10) === dzien.isoDate;
-              });
+          {dniTygodnia.map((dzien) => {
+            const zadaniaDlaDnia = zadaniaKalendarza.filter((z) => 
+              czyZadaniePasujeDoDnia(z, dzien.objDate, dzien.isoDate)
+            );
 
-              return (
-                <View key={dzien.isoDate} style={{ width: '90%', backgroundColor: 'rgba(255,255,255,0.85)', borderWidth: 1, borderColor: '#313131', marginVertical: 6, padding: 10 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#ccc', paddingBottom: 2, marginBottom: 5 }}>
-                    <Text style={[styles.normalText, { marginTop: 0, fontWeight: 'bold' }]}>{dzien.nazwa}</Text>
-                    <Text style={[styles.normalText, { marginTop: 0, fontSize: 24 }]}>{dzien.displayDate}</Text>
-                  </View>
-
-                  {zadaniaDlaDnia.length === 0 ? (
-                    <Text style={[styles.normalText, { marginTop: 5, fontSize: 24, color: '#666' }]}>Brak zadań</Text>
-                  ) : (
-                    zadaniaDlaDnia.map((zadanie) => (
-                      <View key={zadanie.id_zadania} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 5 }}>
-                        
-                        {/* Lewa strona: Status + Nazwa */}
-                        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 }}>
-                          <Text style={{ fontSize: 22, marginRight: 8 }}>
-                            {zadanie.czy_wykonane ? '☑' : '☐'}
-                          </Text>
-                          <Text style={[styles.normalText, { marginTop: 0, fontSize: 25, flex: 1 }]}>
-                            {zadanie.nazwa_zadania}
-                          </Text>
-                        </View>
-
-                        {/* Prawa strona: Login */}
-                        <Text style={[styles.normalText, { marginTop: 0, fontSize: 20, textAlign: 'right' }]}>
-                          @{zadanie.login || 'użytkownik'}
-                        </Text>
-
-                      </View>
-                    ))
-                  )}
+            return (
+              <View key={dzien.isoDate} style={styles.dzienBox}>
+                <View style={styles.dzienNagłówek}>
+                  <Text style={styles.dzienNazwa}>{dzien.nazwa}</Text>
+                  <Text style={styles.dzienData}>{dzien.displayDate}</Text>
                 </View>
-              );
-            })} 
-    </View>  
-    </View> 
-      {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)}/>:null}
+
+                {zadaniaDlaDnia.length === 0 ? (
+                  <Text style={styles.brakZadanText}>Brak zadań</Text>
+                ) : (
+                  zadaniaDlaDnia.map((zadanie, idx) => (
+                    <View key={`${zadanie.id}-${idx}`} style={styles.zadanieWiersz}>
+                      <Text style={styles.zadanieTresc}>• {zadanie.text}</Text>
+                    </View>
+                  ))
+                )}
+              </View>
+            );
+          })} 
+        </View>  
+      </View> 
+
+      {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)}/> : null}
       <StatusBar style="auto" />     
     </ScrollView>
   );
@@ -164,49 +205,56 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
-    minHeight:800,
+    minHeight: 800,
   },
-  header:{
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'flex-start', 
-    paddingTop: 30,
-  },
-  normalText:{    
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'left',
-    marginTop: 20,
-  },
-  body:{
+  body: {
     flex: 1,
     backgroundColor: '#f1d1b7',
     alignItems: 'center',
     justifyContent: 'flex-start',
     minHeight: 500,
+    paddingBottom: 30,
   },
-  whiteHeaderText:{
+  header: {
+    width: '100%',
+    backgroundColor: '#4e1f08de',
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingTop: 30,
+    paddingHorizontal: 5,
+  },
+  whiteHeaderText: {
     flex: 1,
     fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
+    fontSize: 36,
     color: 'white',
     fontFamily: 'common font',
     textAlign: 'center',
   },
-  blackHeaderText:{
+  blackHeaderText: {
     width: '100%',
     fontWeight: 'bold',
     fontSize: 40,
-    marginBottom: 10,
+    marginBottom: 5,
+    marginTop: 10,
     color: 'black',
     fontFamily: 'common font',
     textAlign: 'center',
   },
-  menuButton:{
+  normalText: {    
+    fontSize: 22,
+    color: 'white',
+    fontFamily: 'common font',
+    textAlign: 'left',
+  },
+  normalTextMenu: {    
+    fontSize: 22,
+    color: 'black',
+    fontFamily: 'common font',
+    textAlign: 'left',
+  },
+  menuButton: {
     fontSize: 30,
     color: 'black',
     fontFamily: 'common font',
@@ -217,5 +265,76 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     margin: 5,
-  }
+  },
+  buttonR: {
+    backgroundColor: '#3a0e00bb',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 5,
+    margin: 5,
+    shadowColor: 'black',
+    shadowOffset: { width: 2, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+  },
+  tydzienPasek: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  strzalkaText: {
+    fontSize: 24,
+    color: 'black',
+    fontFamily: 'common font',
+  },
+  zakresText: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: 'black',
+    fontFamily: 'common font',
+  },
+  dzienBox: {
+    width: '92%',
+    backgroundColor: 'rgba(255,255,255,0.85)',
+    borderWidth: 1,
+    borderColor: '#313131',
+    borderRadius: 4,
+    marginVertical: 5,
+    padding: 10,
+  },
+  dzienNagłówek: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#ccc',
+    paddingBottom: 4,
+    marginBottom: 6,
+  },
+  dzienNazwa: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: 'black',
+    fontFamily: 'common font',
+  },
+  dzienData: {
+    fontSize: 20,
+    color: 'black',
+    fontFamily: 'common font',
+  },
+  brakZadanText: {
+    fontSize: 18,
+    color: '#666',
+    fontFamily: 'common font',
+    paddingVertical: 2,
+  },
+  zadanieWiersz: {
+    paddingVertical: 3,
+  },
+  zadanieTresc: {
+    fontSize: 20,
+    color: 'black',
+    fontFamily: 'common font',
+  },
 });

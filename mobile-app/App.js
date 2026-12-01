@@ -1,8 +1,8 @@
-import * as React from 'react';
+import React, {useState} from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
-import { ValueProvider } from './context/typ';
+import { ValueContext } from './context/typ';
 import Rejestracja from './scene/rejestracja';
 import Logowanie from './scene/logowanie';
 import Nowarodzina from './scene/nowarodzina';
@@ -13,11 +13,23 @@ import Statystyki from './scene/statystyki';
 import Ustawienia from './scene/ustawienia';
 import Sidebar from './scene/sidebar';
 import Kalendarz from './scene/kalendarz';
+import Harmonogram from './scene/harmonogram';
 
 const Stack=createNativeStackNavigator();
-export default function App() {
 
+export default function App() {
+//wszytskie zmienne globalne (dla całej aplikacji - definicje)
+const [valueTyp, setvalueTyp] = useState('Brak danych');
+const [valueRola_W, setvalueRola_W] = useState('Brak danych');
+const [valueRola_R, setvalueRola_R] = useState('Brak danych');
   return (
+    <ValueContext.Provider 
+    value={{
+      valueTyp, setvalueTyp,
+      valueRola_W, setvalueRola_W,
+      valueRola_R, setvalueRola_R
+    }}
+    >
     <NavigationContainer> 
       <Stack.Navigator initialRouteName="Logowanie" screenOptions={{headerShown: false}}>
         <Stack.Screen 
@@ -60,7 +72,12 @@ export default function App() {
         name="Kalendarz"
         component={Kalendarz}
         />
+        <Stack.Screen 
+        name="Harmonogram"
+        component={Harmonogram}
+        />
       </Stack.Navigator>    
     </NavigationContainer>
+    </ValueContext.Provider>
   );
 }

@@ -1,6 +1,5 @@
 import { StyleSheet, Text, View,  TouchableOpacity} from 'react-native';
 import { useFonts } from 'expo-font';
-import {useState} from 'react';
 import { getSessionUser } from './session';
 
 export default function Sidebar({navigation, onClose}) {

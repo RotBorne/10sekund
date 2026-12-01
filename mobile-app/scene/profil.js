@@ -1,306 +1,256 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, TextInput, ScrollView, Platform } from 'react-native';
+import { StyleSheet, 
+  Text, 
+  View, 
+  TouchableOpacity, 
+  TextInput,
+  Platform, 
+  FlatList,
+  Button,
+  Switch,
+  Modal} from 'react-native';
 import { useFonts } from 'expo-font';
-import { useContext, useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Checkbox from 'expo-checkbox';
 
 import Sidebar from "../scene/sidebar";
-import { ValueContext } from '../context/typ';
 import { getSessionUser } from './session';
 
 const API_URL = Platform.OS === 'web' 
   ? 'http://localhost:5000' 
   : 'http://10.0.2.2:5000';
 
-// Funkcje do obsługi dat (DD_MM_YYYY do fronta i YYYY-MM-DD do bazy)
-const formatujDateNaPL = (d) => {
-  const dzien = String(d.getDate()).padStart(2, '0');
-  const miesiac = String(d.getMonth() + 1).padStart(2, '0');
-  const rok = d.getFullYear();
-  return `${dzien}.${miesiac}.${rok}`;
-};
-
-const formatujDateDoBazy = (d) => {
-  const rok = d.getFullYear();
-  const miesiac = String(d.getMonth() + 1).padStart(2, '0');
-  const dzien = String(d.getDate()).padStart(2, '0');
-  return `${rok}-${miesiac}-${dzien}`;
-};
-
-const pobierzPoczatekTygodnia = (data) => {
-  const d = new Date(data);
-  const dzienTygodnia = d.getDay();
-  const roznica = d.getDate() - dzienTygodnia + (dzienTygodnia === 0 ? -6 : 1);
-  return new Date(d.setDate(roznica));
-};
-
-export default function ListaZakupow({ navigation, route }) {
-  const context = useContext(ValueContext);
-  const valueTyp = context ? context.valueTyp : 'Brak danych';
-  const valueRola_R = context ? context.valueRola_R : 'Brak danych';
-  
-  const [ifopen, setifopen] = useState(false);
-  
-  const [nazwaZadania, setNazwaZadania] = useState('');
-  const [dataZadania, setDataZadania] = useState('');
-  const [czyWKalendarzu, setCzyWKalendarzu] = useState(false);
-  
-  const [zadania, setZadania] = useState([]);
-  const [komunikat, setKomunikat] = useState('');
-  const [poczatekTygodnia, setPoczatekTygodnia] = useState(pobierzPoczatekTygodnia(new Date()));
-  const [pokazFormularz, setPokazFormularz] = useState(false);
-//tu pobiera id użytkownika albo testowo 1
+export default function Profil({ navigation , route}) {
   const currentUser = route?.params?.user || getSessionUser();
   const idUzytkownika = currentUser?.id_uzytkownika || route?.params?.id_uzytkownika || 1;
+  const storage_zadania = `@moje-zadania-${idUzytkownika}`;
 
-  // Generowanie 7 dni tygodnia na podstawie stanu poczatekTygodnia
-  const dniTygodniaNazwy = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
-  const dniTygodnia = dniTygodniaNazwy.map((nazwa, index) => {
-    const d = new Date(poczatekTygodnia);
-    d.setDate(d.getDate() + index);
-    return {
-      nazwa,
-      isoDate: formatujDateDoBazy(d),   // do dopasowania z bazą (YYYY-MM-DD)
-      displayDate: formatujDateNaPL(d), // do ładnego wyświetlenia (DD-MM-YYYY)
-    };
-  });
+  const [ifopen, setifopen] = useState(false);
+  const [zadania, setZadania] = useState([]);
+  
+  // Stan przechowujący ID zadania, którego szczegóły są aktualnie rozwinięte
+  const [rozwinieteId, setRozwinieteId] = useState(null);
 
-  // Etykieta zakresu dat na samej górze (np. 01.06 - 07.06)
-  const koniecTygodnia = new Date(poczatekTygodnia);
-  koniecTygodnia.setDate(koniecTygodnia.getDate() + 6);
-  const zakresEtykieta = `${formatujDateNaPL(poczatekTygodnia).slice(0, 5)} - ${formatujDateNaPL(koniecTygodnia).slice(0, 5)}`;
-
-  // Nawigacja strzałkami tygodnia
-  const poprzedniTydzien = () => {
-    const nowaData = new Date(poczatekTygodnia);
-    nowaData.setDate(nowaData.getDate() - 7);
-    setPoczatekTygodnia(nowaData);
+  const usunZadanie = (id) => {
+    setZadania((poprzednieZadanie) => {
+      const nowaLista = poprzednieZadanie.filter(zadanie => zadanie.id !== id);
+      szybkiZapis(nowaLista);
+      return nowaLista;
+    });
   };
 
-  const nastepnyTydzien = () => {
-    const nowaData = new Date(poczatekTygodnia);
-    nowaData.setDate(nowaData.getDate() + 7);
-    setPoczatekTygodnia(nowaData);
-  };
-
-  // Funkcja pobierająca zadania z backendu
-  const pobierzZadania = async () => {
-    try {
-      const response = await fetch(`${API_URL}/api/zadania/${idUzytkownika}`);
-      const data = await response.json();
-      if (response.ok && Array.isArray(data)) {
-        setZadania(data);
-      }
-    } catch (err) {
-      console.error('Błąd pobierania zadań:', err);
-    }
-  };
-
-  // useEffect uruchamia się raz po wejściu na ekran – pobiera zadania
-  useEffect(() => {
-    pobierzZadania();
-  }, [idUzytkownika]);
-
-  // Funkcja dodająca zadanie
-  const dodajZadanie = async () => {
-    if (!nazwaZadania.trim()) {
-      setKomunikat('Wpisz nazwę zadania!');
-      return;
-    }
-
-    let dataDoBazy = null;
-    const wpisanaData = dataZadania.trim();
-    if (wpisanaData) {
-      const separator = wpisanaData.includes('.') ? '.' : '-';
-      const czesci = wpisanaData.split(separator);
-      if (czesci.length === 3) {
-        if (czesci[0].length <= 2 && czesci[2].length === 4) {
-          dataDoBazy = `${czesci[2]}-${czesci[1].padStart(2, '0')}-${czesci[0].padStart(2, '0')}`;
-        } else if (czesci[0].length === 4) {
-          dataDoBazy = `${czesci[0]}-${czesci[1].padStart(2, '0')}-${czesci[2].padStart(2, '0')}`;
+  const przelaczWykonane = (id, nowyStan) => {
+    setZadania((poprzednie) => {
+      const nowaLista = poprzednie.map(zadanie => {
+        if (zadanie.id === id) {
+          return { ...zadanie, wykonane: nowyStan };
         }
-      } else {
-        dataDoBazy = wpisanaData;
-      }
-    }
-
-    try {
-      const response = await fetch(`${API_URL}/api/zadania`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nazwa_zadania: nazwaZadania.trim(),
-          data_zadania: dataDoBazy,
-          czy_w_kalendarzu: czyWKalendarzu,
-          id_uzytkownika: idUzytkownika,
-        }),
+        return zadanie;
       });
-
-      if (response.ok) {
-        setNazwaZadania('');
-        setDataZadania('');
-        setCzyWKalendarzu(false);
-        setKomunikat('Dodano zadanie!');
-        setPokazFormularz(false);
-        pobierzZadania();
-      } else {
-        setKomunikat('Błąd podczas dodawania zadania');
-      }
-    } catch (err) {
-      console.error('Błąd sieci:', err);
-      setKomunikat('Błąd połączenia z serwerem!');
-    }
+      szybkiZapis(nowaLista);
+      return nowaLista;
+    });
   };
 
-  // Funkcja zmieniająca status zadania (wykonane / niewykonane)
-  const zmienStatusZadania = async (idZadania, aktualnyStatus) => {
-    try {
-      const response = await fetch(`${API_URL}/api/zadania/${idZadania}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ czy_wykonane: !aktualnyStatus }),
-      });
+  const [text, setText] = useState('');
+  const [dataZadania, setDataZadania] = useState('');
+  const [czyWKalendarzu, setCzyWKalendarzu] = useState(false);
 
-      if (response.ok) {
-        pobierzZadania();
-      }
-    } catch (err) {
-      console.error('Błąd zmiany statusu:', err);
+  const dodajZadanie = (text) => {
+    if (text.trim() === '') return;
+    
+    // Jeśli switch jest włączony i podano datę, używamy jej. W przeciwnym razie ustawiamy 'Brak'.
+    let finalnaData = 'Brak';
+    if (czyWKalendarzu && dataZadania.trim() !== '') {
+      finalnaData = dataZadania.trim();
     }
+
+    setZadania((poprzednie) => {
+      const nowaLista = [
+        {
+          text: text, 
+          id: Math.random().toString(),
+          data: finalnaData,
+          czyWKalendarzu: czyWKalendarzu,
+          wykonane: false
+        },
+        ...poprzednie
+      ];
+      szybkiZapis(nowaLista);
+      return nowaLista;
+    });
+    setText('');
+    setDataZadania('');
+    setCzyWKalendarzu(false);
+    setOpenAdd(false); 
   };
+
+  useEffect(() => {
+    const wczytajZadania = async () => {
+      try {
+        const zapisaneZadania = await AsyncStorage.getItem(storage_zadania);
+        if (zapisaneZadania !== null) {
+          setZadania(JSON.parse(zapisaneZadania));
+        } else {
+          const domyslne = [
+            { text: 'dodaj nowe zadanie', id: '1', data: 'Brak', czyWKalendarzu: false, wykonane: false },
+            { text: 'dodaj drugie zadanie', id: '2', data: 'Brak', czyWKalendarzu: false, wykonane: false }
+          ];
+          setZadania(domyslne);
+          await AsyncStorage.setItem(storage_zadania, JSON.stringify(domyslne));
+        }
+      } catch (error) {
+        console.error('Błąd podczas wczytywania zadań', error);
+      }
+    };
+    wczytajZadania();
+  }, [storage_zadania]);
+
+  const szybkiZapis = async (nowaLista) => {
+    try {
+      await AsyncStorage.setItem(storage_zadania, JSON.stringify(nowaLista));
+    } catch (error) {
+      console.error('Błąd podczas zapisywania zadań!', error);
+    }    
+  };
+
+  const [openAdd, setOpenAdd] = useState(false);
 
   const [fontsLoaded] = useFonts({
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
+
   if (!fontsLoaded) {
     return <Text>błąd przy ładowaniu czcionki</Text>;
   }
 
+  // Sortowanie chronologiczne: zadania bez daty ('Brak') lądują na samej górze
+  const posortowaneZadania = [...zadania].sort((a, b) => {
+    const dataA = a.data;
+    const dataB = b.data;
+    if (dataA === 'Brak' || !dataA) return -1;
+    if (dataB === 'Brak' || !dataB) return 1;
+
+    const [dzA, miesA, rokA] = dataA.split('.');
+    const [dzB, miesB, rokB] = dataB.split('.');
+    const isoA = `${rokA || ''}${miesA || ''}${dzA || ''}`;
+    const isoB = `${rokB || ''}${miesB || ''}${dzB || ''}`;
+    return isoA.localeCompare(isoB);
+  });
+
   return ( 
-    <ScrollView> 
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
-            <Text style={styles.normalText}>=</Text>
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
+          <Text style={styles.normalText}>=</Text>
+        </TouchableOpacity>
+        <Text style={styles.whiteHeaderText}>Co Kto?</Text>
+        <View style={{ width: 50, margin: 5 }} />
+      </View>
+
+      <View style={styles.body}>
+        <View style={{alignItems: 'center', width: '100%'}}>
+          <Text style={styles.blackHeaderText}>Mój kalendarz</Text>
+        </View>
+
+        <View style={{width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 10}}>
+          <Text style={styles.subtittle}>Moje zadania</Text>
+          <TouchableOpacity onPress={() => setOpenAdd(true)} style={styles.plusButton}>
+            <Text style={styles.plusButtonText}>Dodaj nowe zadanie</Text>
           </TouchableOpacity>
-          <Text style={styles.whiteHeaderText}> Co Kto?</Text>
-        </View> 
+        </View>  
 
-        <View style={styles.body}>
-          <Text style={styles.blackHeaderText}>Profil</Text>
-          {/*<Text style={styles.normalText}>
-            Typ rodziny: {valueTyp}
-          </Text>
-          <Text style={styles.normalText}>
-            Twoja rola: {valueRola_R}
-          </Text>
-            */}
-          {/* NAGŁÓWEK ORAZ PRZYCISK DODAJ ZADANIE PO PRAWEJ */}
-          <View style={{ width: '90%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginVertical: 10 }}>
-            <Text style={[styles.blackHeaderText, { textAlign: 'left', width: 'auto', marginBottom: 0 }]}>Twoja lista:</Text>
-            <TouchableOpacity 
-              style={[styles.menuButton, { width: 'auto', paddingHorizontal: 15, height: 40, justifyContent: 'center' }]} 
-              onPress={() => setPokazFormularz(!pokazFormularz)}
-            >
-              <Text style={[styles.normalText, { color: 'white', marginTop: 0, fontSize: 24 }]}>
-                {pokazFormularz ? 'Anuluj' : 'Dodaj zadanie'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* PASEK PRZEŁĄCZANIA TYGODNIA ZE STRZAŁKAMI */}
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 5 }}>
-            <TouchableOpacity onPress={poprzedniTydzien} style={{ paddingHorizontal: 15 }}>
-              <Text style={styles.normalText}>◀</Text>
-            </TouchableOpacity>
-            <Text style={styles.blackHeaderText}>{zakresEtykieta}</Text>
-            <TouchableOpacity onPress={nastepnyTydzien} style={{ paddingHorizontal: 15 }}>
-              <Text style={styles.normalText}>▶</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* FORMULARZ DODAWANIA ZADANIA */}
-          {pokazFormularz && (
-            <View style={{ width: '90%', backgroundColor: 'rgba(255,255,255,0.95)', borderWidth: 1, borderColor: '#313131', padding: 15, marginBottom: 15, alignItems: 'center' }}>
-              <TextInput
-                style={styles.inputText}
-                placeholder="podaj nazwę zadania"
-                placeholderTextColor="#666"
-                value={nazwaZadania}
-                onChangeText={(val) => setNazwaZadania(val)}
-              />
-              <TextInput
-                style={styles.inputText}
-                placeholder="podaj datę (DD-MM-YYYY)"
-                placeholderTextColor="#666"
-                value={dataZadania}
-                onChangeText={(val) => setDataZadania(val)}
-              />
-
-              <TouchableOpacity 
-                style={{ marginVertical: 5 }}
-                onPress={() => setCzyWKalendarzu(!czyWKalendarzu)}
-              >
-                <Text style={styles.normalText}>
-                  {czyWKalendarzu ? 'Ukryj w kalendarzu' : 'Pokaż w kalendarzu'}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity onPress={dodajZadanie}>
-                <Text style={styles.button2}>Zapisz Zadanie</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {komunikat !== '' && <Text style={styles.normalText}>{komunikat}</Text>}
-
-          {/* DNI TYGODNIA JAKO OSOBNE BLOKI Z ZADANIAMI */}
-          {dniTygodnia.map((dzien) => {
-            const zadaniaDlaDnia = zadania.filter((z) => {
-              if (!z.data_zadania) return false;
-              return z.data_zadania.substring(0, 10) === dzien.isoDate;
-            });
-
+        <FlatList
+          data={posortowaneZadania}
+          keyExtractor={(item) => item.id}
+          style={{ width: '100%' }}
+          contentContainerStyle={{ alignItems: 'center' }}
+          renderItem={({ item }) => {
+            const isRozwiniete = rozwinieteId === item.id;
             return (
-              <View key={dzien.isoDate} style={{ width: '90%', backgroundColor: 'rgba(255,255,255,0.85)', borderWidth: 1, borderColor: '#313131', marginVertical: 6, padding: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#ccc', paddingBottom: 2, marginBottom: 5 }}>
-                  <Text style={[styles.normalText, { marginTop: 0, fontWeight: 'bold' }]}>{dzien.nazwa}</Text>
-                  <Text style={[styles.normalText, { marginTop: 0, fontSize: 24 }]}>{dzien.displayDate}</Text>
+              <View style={styles.zadanieItemContainer}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Checkbox
+                    style={styles.checkboxStyle}
+                    value={item.wykonane}
+                    onValueChange={(val) => przelaczWykonane(item.id, val)}
+                    color={item.wykonane ? '#4e1f08de' : 'black'}
+                  />
+                  <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)}>
+                    <Text style={[styles.itemList, item.wykonane && { textDecorationLine: 'line-through', color: '#777' }]}>
+                      {item.text}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
 
-                {zadaniaDlaDnia.length === 0 ? (
-                  <Text style={[styles.normalText, { marginTop: 5, fontSize: 24, color: '#666' }]}>Brak zadań</Text>
-                ) : (
-                  zadaniaDlaDnia.map((zadanie) => (
-                    <TouchableOpacity 
-                      key={zadanie.id_zadania} 
-                      onPress={() => zmienStatusZadania(zadanie.id_zadania, zadanie.czy_wykonane)}
-                    >
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 5 }}>
-                        <TouchableOpacity 
-                          onPress={() => zmienStatusZadania(zadanie.id_zadania, zadanie.czy_wykonane)}
-                          style={{ flex: 1 }}
-                        >
-                          <Text style={[styles.normalText, { marginTop: 0 }, zadanie.czy_wykonane && { textDecorationLine: 'line-through', color: '#777' }]}>
-                            {zadanie.czy_wykonane ? '☑ ' : '☐ '} {zadanie.nazwa_zadania}
-                          </Text>
-                        </TouchableOpacity>
-
-                        {zadanie.czy_w_kalendarzu && (
-                          <Text style={{ fontSize: 20, marginLeft: 10 }}>🗒</Text>
-                        )}
-                      </View>
+                {isRozwiniete && (
+                  <View style={styles.szczegoly}>                    
+                    <Text style={{ fontSize: 16, fontFamily: 'common font' }}>Status: {item.wykonane ? 'wykonane': 'do zrobienia'}</Text>
+                    <Text style={{ fontSize: 16, fontFamily: 'common font' }}>Data: {item.data || 'Brak'}</Text>
+                    <Text style={{ fontSize: 16, fontFamily: 'common font' }}>
+                      W kalendarzu: {item.czyWKalendarzu ? 'Tak' : 'Nie'}
+                    </Text>
+                    <TouchableOpacity onPress={() => usunZadanie(item.id)} style={{ marginTop: 5 }}>
+                      <Text style={{ fontSize: 16, fontFamily: 'common font', color: '#b13333b4', fontWeight: 'bold' }}>Usuń zadanie</Text>
                     </TouchableOpacity>
-                  ))
+                  </View>
                 )}
               </View>
             );
-          })}
-        </View> 
-      </View> 
+          }}
+        />
+
+        {/* WYSKAKUJĄCE OKIENKO (MODAL) DO DODAWANIA ZADANIA */}
+        <Modal
+          transparent={true}
+          visible={openAdd}
+          onRequestClose={() => setOpenAdd(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <Text style={styles.modalTitle}>Nowe zadanie</Text>
+              
+              <TextInput
+                style={styles.inputText}
+                placeholder='treść zadania'
+                onChangeText={(val) => setText(val)}
+                value={text}
+              />
+              
+              <View style={{marginTop:5, marginBottom:10, alignItems: 'center', width: '100%'}}>
+                <Text style={styles.normalText}>Dodaj do kalendarza:</Text> 
+                <Switch
+                  value={czyWKalendarzu}
+                  onValueChange={(val) => setCzyWKalendarzu(val)}
+                  trackColor={'#ffff'}
+                  thumbColor={czyWKalendarzu ? '#b7f0d8d0' : '#d66d6dc4'}
+                />
+              </View>
+
+              {/* Pole daty pojawia się warunkowo tylko wtedy, gdy switch jest włączony */}
+              {czyWKalendarzu && (
+                <TextInput
+                  style={styles.inputText}
+                  placeholder='data wykonania (DD.MM.RRRR)'
+                  onChangeText={(val) => setDataZadania(val)}
+                  value={dataZadania}
+                />
+              )}
+
+              <View style={styles.modalButtonsRow}>
+                <Button onPress={() => setOpenAdd(false)} title='Anuluj' color='#6b3727' />
+                <Button onPress={() => dodajZadanie(text)} title='Dodaj' color='#3a0e00bb' />
+              </View>
+            </View>
+          </View>
+        </Modal>
+
+      </View>
 
       {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)} /> : null}
-      <StatusBar style="auto" />     
-    </ScrollView>
+      <StatusBar style="auto" />    
+    </View> 
   );
 }
 
@@ -308,72 +258,72 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
-    minHeight:800,
+    minHeight: 800,
   },
   header: {
     width: '100%',
     backgroundColor: '#4e1f08de',
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'flex-start', 
+    justifyContent: 'space-between',
     paddingTop: 30,
+    paddingHorizontal: 5,
   },
   normalText: {    
-    fontSize: 30,
+    fontSize: 22,
     color: 'black',
     fontFamily: 'common font',
     textAlign: 'left',
-    marginTop: 20,
+    marginTop: 5,
   },
   body: {
     flex: 1,
     backgroundColor: '#f1d1b7',
     alignItems: 'center',
     justifyContent: 'flex-start',
-    minHeight: 500,
+    padding: 10,
   },
   whiteHeaderText: {
-    flex: 1,
     fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
+    fontSize: 36,
     color: 'white',
     fontFamily: 'common font',
     textAlign: 'center',
+    flex: 1,
   },
   blackHeaderText: {
-    width: '100%',
     fontWeight: 'bold',
     fontSize: 40,
     marginBottom: 10,
+    marginTop: 10,
     color: 'black',
     fontFamily: 'common font',
     textAlign: 'center',
   },
-  button2: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    width: '60%',
+  plusButton: {
     backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 30,
-    shadowColor: 'black',
-    shadowOffset: { width: 2, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 5,
+    margin: 5,
+  },
+  plusButtonText: {
+    fontSize: 16,
+    color: 'white',
+    fontFamily: 'common font',
+    fontWeight: 'bold',
   },
   inputText: {
     borderWidth: 2,
     borderColor: '#313131',
-    fontSize: 30,
+    fontSize: 20,
     color: 'black',
     fontFamily: 'common font',
     textAlign: 'center',
     padding: 5,
     margin: 5,
+    width: '100%',
+    backgroundColor: '#fff',
   },
   menuButton: {
     fontSize: 30,
@@ -386,5 +336,67 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     margin: 5,
-  }
+  },
+  itemList: {
+    fontSize: 20,
+    fontFamily: 'common font',
+    margin: 5,
+    padding: 5,
+  },
+  checkboxStyle: {
+    width: 24,
+    height: 24,
+    marginLeft: 5,
+  },
+  zadanieItemContainer: {
+    marginVertical: 4, 
+    alignItems: 'center', 
+    width: '100%', 
+    paddingBottom: 8, 
+    borderBottomWidth: 1, 
+    borderBottomColor: '#d3bca8',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContent: {
+    width: '85%',
+    backgroundColor: '#f1d1b7',
+    borderWidth: 2,
+    borderColor: '#313131',
+    borderRadius: 10,
+    padding: 20,
+    alignItems: 'center',
+  },
+  modalTitle: {
+    fontSize: 26,
+    fontWeight: 'bold',
+    fontFamily: 'common font',
+    marginBottom: 15,
+    color: 'black',
+  },
+  modalButtonsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    width: '100%',
+    marginTop: 15,
+  },
+  szczegoly: {
+    backgroundColor: '#d9d9d9',
+    borderWidth: 2,
+    borderColor: 'black',
+    marginLeft: 30,
+    padding: 5,
+    marginTop: 4,
+  },
+  subtittle: {
+    fontSize: 25,
+    fontWeight: '600',
+    fontFamily: 'common font',
+    color: 'black',
+    marginBottom: 15,
+  },
 });
