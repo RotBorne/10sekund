@@ -10,7 +10,8 @@ import {
   Button,
   Switch,
   Modal,
-  ScrollView
+  ScrollView,
+  Alert
 } from 'react-native';
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
@@ -38,13 +39,78 @@ const pobierzPoczatekTygodnia = (data) => {
   return new Date(d.setDate(roznica));
 };
 
+const walidujDate = (dataStr) => {
+  if (!dataStr || dataStr.trim() === '') return true;
+  
+  const regex = /^(\d{2})\.(\d{2})\.(\d{4})$/;
+  const match = dataStr.match(regex);
+  if (!match) return false;
+
+  const dzien = parseInt(match[1], 10);
+  const miesiac = parseInt(match[2], 10);
+  const rok = parseInt(match[3], 10);
+
+  if (miesiac < 1 || miesiac > 12) return false;
+  if (rok < 1900 || rok > 2100) return false;
+
+  const dniWMiesiacy = [31, (rok % 4 === 0 && rok % 100 !== 0) || (rok % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (dzien < 1 || dzien > dniWMiesiacy[miesiac - 1]) return false;
+
+  return true;
+};
+
+const pobierzDatyWystapienWTYgodniu = (zadanie, poczatekTygodniaObj, koniecTygodniaObj) => {
+  if (!zadanie.data || zadanie.data === 'Brak') return [];
+
+  const [dz, m, r] = zadanie.data.split('.');
+  const dataStartuObj = new Date(`${r}-${m}-${dz}`);
+  if (isNaN(dataStartuObj.getTime())) return [];
+
+  const typ = zadanie.typPowtarzania || 'jednorazowe';
+  const datyWystapien = [];
+
+  let aktualnyDzien = new Date(poczatekTygodniaObj);
+  while (aktualnyDzien <= koniecTygodniaObj) {
+    if (aktualnyDzien >= dataStartuObj) {
+      let pasuje = false;
+      if (typ === 'jednorazowe') {
+        if (zadanie.data === formatujDateNaPL(aktualnyDzien)) pasuje = true;
+      } else if (typ === 'codziennie') {
+        pasuje = true;
+      } else if (typ === 'co_ile_dni') {
+        const interwal = parseInt(zadanie.interwalDni, 10);
+        if (interwal > 0) {
+          const roznicaDni = Math.round((aktualnyDzien - dataStartuObj) / (1000 * 60 * 60 * 24));
+          if (roznicaDni >= 0 && roznicaDni % interwal === 0) pasuje = true;
+        }
+      } else if (typ === 'dni_tygodnia') {
+        const nazwyDni = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
+        const nazwaDnia = nazwyDni[aktualnyDzien.getDay()];
+        if (zadanie.dniTygodnia && zadanie.dniTygodnia.includes(nazwaDnia)) pasuje = true;
+      }
+
+      if (pasuje) {
+        datyWystapien.push(formatujDateNaPL(aktualnyDzien));
+      }
+    }
+    aktualnyDzien.setDate(aktualnyDzien.getDate() + 1);
+  }
+
+  return datyWystapien;
+};
+
 export default function Profil({ navigation, route }) {
   const currentUser = route?.params?.user || getSessionUser();
   const idUzytkownika = currentUser?.id_uzytkownika || route?.params?.id_uzytkownika || 1;
-  const storage_zadania = `@moje-zadania-${idUzytkownika}`;
+  const nazwaUzytkownika = currentUser?.login || currentUser?.nazwa || 'Ty';
+  const kodRodziny = currentUser?.kod_rodziny || 'brak_kodu';
+
+  const storage_prywatne = `@moje-zadania-${idUzytkownika}`;
+  const storage_wspolne = `@wspolne-zadania-${kodRodziny}`;
 
   const [ifopen, setifopen] = useState(false);
-  const [zadania, setZadania] = useState([]);
+  const [zadaniaPrywatne, setZadaniaPrywatne] = useState([]);
+  const [zadaniaWspolne, setZadaniaWspolne] = useState([]);
   const [rozwinieteId, setRozwinieteId] = useState(null);
 
   const [text, setText] = useState('');
@@ -52,30 +118,42 @@ export default function Profil({ navigation, route }) {
   const [czyWKalendarzu, setCzyWKalendarzu] = useState(false);
   const [openAdd, setOpenAdd] = useState(false);
   const [edytowaneId, setEdytowaneId] = useState(null);
-
-  // Stan wybranego tygodnia (wzorowany na Kalendarz.js)
+  
+  const [komunikatBleduDaty, setKomunikatBleduDaty] = useState('');
   const [poczatekTygodnia, setPoczatekTygodnia] = useState(pobierzPoczatekTygodnia(new Date()));
 
   const [fontsLoaded] = useFonts({
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
 
-  const szybkiZapis = async (nowaLista) => {
+  const szybkiZapisPrywatne = async (nowaLista) => {
     try {
-      await AsyncStorage.setItem(storage_zadania, JSON.stringify(nowaLista));
+      await AsyncStorage.setItem(storage_prywatne, JSON.stringify(nowaLista));
     } catch (e) {
-      console.error('Błąd podczas zapisywania zadań:', e);
+      console.error('Błąd zapisu zadań prywatnych:', e);
+    }
+  };
+
+  const szybkiZapisWspolne = async (nowaLista) => {
+    try {
+      await AsyncStorage.setItem(storage_wspolne, JSON.stringify(nowaLista));
+    } catch (e) {
+      console.error('Błąd zapisu zadań wspólnych:', e);
     }
   };
 
   const pobierzZadania = async () => {
     try {
-      const wczytaneZadania = await AsyncStorage.getItem(storage_zadania);
-      if (wczytaneZadania !== null) {
-        setZadania(JSON.parse(wczytaneZadania));
-      } else {
-        setZadania([]);
-      }
+      const [wczytanePrywatne, wczytaneWspolne] = await Promise.all([
+        AsyncStorage.getItem(storage_prywatne),
+        AsyncStorage.getItem(storage_wspolne)
+      ]);
+
+      if (wczytanePrywatne !== null) setZadaniaPrywatne(JSON.parse(wczytanePrywatne));
+      else setZadaniaPrywatne([]);
+
+      if (wczytaneWspolne !== null) setZadaniaWspolne(JSON.parse(wczytaneWspolne));
+      else setZadaniaWspolne([]);
     } catch (e) {
       console.error('Błąd podczas pobierania zadań:', e);
     }
@@ -83,30 +161,60 @@ export default function Profil({ navigation, route }) {
 
   useEffect(() => {
     pobierzZadania();
-  }, [idUzytkownika]);
+  }, [idUzytkownika, kodRodziny]);
 
-  const usunZadanie = (id) => {
-    setZadania((poprzednieZadanie) => {
-      const nowaLista = poprzednieZadanie.filter(zadanie => zadanie.id !== id);
-      szybkiZapis(nowaLista);
-      return nowaLista;
-    });
-    if (rozwinieteId === id) {
+  const usunZadanie = (item) => {
+    const bazoweId = item.oryginalneId || item.id;
+    const czyPrywatne = zadaniaPrywatne.some(z => z.id === bazoweId);
+
+    if (czyPrywatne) {
+      setZadaniaPrywatne((poprzednie) => {
+        const nowaLista = poprzednie.filter(zadanie => zadanie.id !== bazoweId);
+        szybkiZapisPrywatne(nowaLista);
+        return nowaLista;
+      });
+    }
+    if (rozwinieteId === item.id) {
       setRozwinieteId(null);
     }
   };
 
-  const przelaczWykonane = (id, nowyStan) => {
-    setZadania((poprzednie) => {
-      const nowaLista = poprzednie.map(zadanie => {
-        if (zadanie.id === id) {
-          return { ...zadanie, wykonane: nowyStan };
-        }
-        return zadanie;
+  const przelaczWykonane = (item, nowyStan) => {
+    const bazoweId = item.oryginalneId || item.id;
+    const dataWystapienia = item.dataWyswietlana || item.data || 'Brak';
+    const czyPrywatne = zadaniaPrywatne.some(z => z.id === bazoweId);
+
+    if (czyPrywatne) {
+      setZadaniaPrywatne((poprzednie) => {
+        const nowaLista = poprzednie.map(zadanie => {
+          if (zadanie.id === bazoweId) {
+            const wykorDni = zadanie.wykonaneDni || {};
+            return {
+              ...zadanie,
+              wykonaneDni: { ...wykorDni, [dataWystapienia]: nowyStan }
+            };
+          }
+          return zadanie;
+        });
+        szybkiZapisPrywatne(nowaLista);
+        return nowaLista;
       });
-      szybkiZapis(nowaLista);
-      return nowaLista;
-    });
+    } else {
+      setZadaniaWspolne((poprzednie) => {
+        const nowaLista = poprzednie.map(zadanie => {
+          if (zadanie.id === bazoweId) {
+            const wykorDni = zadanie.wykonaneDni || {};
+            return {
+              ...zadanie,
+              wykonaneDni: { ...wykorDni, [dataWystapienia]: nowyStan }
+            };
+          }
+          return zadanie;
+        });
+        szybkiZapisWspolne(nowaLista);
+        return nowaLista;
+      });
+    }
   };
 
   const otworzDodawanie = () => {
@@ -114,59 +222,73 @@ export default function Profil({ navigation, route }) {
     setText('');
     setDataZadania('');
     setCzyWKalendarzu(false);
+    setKomunikatBleduDaty('');
     setOpenAdd(true);
   };
 
   const otworzEdycje = (item) => {
-    setEdytowaneId(item.id);
+    const bazoweId = item.oryginalneId || item.id;
+    const czyPrywatne = zadaniaPrywatne.some(z => z.id === bazoweId);
+    if (!czyPrywatne) return;
+
+    setEdytowaneId(bazoweId);
     setText(item.text);
     setDataZadania(item.data && item.data !== 'Brak' ? item.data : '');
     setCzyWKalendarzu(item.czyWKalendarzu || false);
+    setKomunikatBleduDaty('');
     setOpenAdd(true);
   };
 
   const dodajLubEdytujZadanie = (tresc) => {
     if (tresc.trim() === '') return;
-    
+
     let finalnaData = 'Brak';
-    if (czyWKalendarzu) {
-      if (dataZadania.trim() !== '') {
-        finalnaData = dataZadania.trim();
-      } else {
-        const dzisiaj = new Date();
-        finalnaData = formatujDateNaPL(dzisiaj);
+    let czyKalendarz = czyWKalendarzu;
+
+    if (dataZadania.trim() !== '') {
+      if (!walidujDate(dataZadania.trim())) {
+        setKomunikatBleduDaty('Niepoprawny format lub zła data! Wpisz DD.MM.RRRR (np. 10.12.2026)');
+        return;
       }
+      finalnaData = dataZadania.trim();
+      czyKalendarz = true;
+    } else if (czyWKalendarzu) {
+      const dzisiaj = new Date();
+      finalnaData = formatujDateNaPL(dzisiaj);
     }
 
+    setKomunikatBleduDaty('');
+
     if (edytowaneId !== null) {
-      setZadania((poprzednie) => {
+      setZadaniaPrywatne((poprzednie) => {
         const nowaLista = poprzednie.map(zadanie => {
           if (zadanie.id === edytowaneId) {
             return {
               ...zadanie,
               text: tresc,
               data: finalnaData,
-              czyWKalendarzu: czyWKalendarzu
+              czyWKalendarzu: czyKalendarz
             };
           }
           return zadanie;
         });
-        szybkiZapis(nowaLista);
+        szybkiZapisPrywatne(nowaLista);
         return nowaLista;
       });
     } else {
-      setZadania((poprzednie) => {
+      setZadaniaPrywatne((poprzednie) => {
         const nowaLista = [
           {
             text: tresc, 
             id: Math.random().toString(),
             data: finalnaData,
-            czyWKalendarzu: czyWKalendarzu,
-            wykonane: false
+            czyWKalendarzu: czyKalendarz,
+            wykonaneDni: {},
+            dodanyPrzez: nazwaUzytkownika,
           },
           ...poprzednie
         ];
-        szybkiZapis(nowaLista);
+        szybkiZapisPrywatne(nowaLista);
         return nowaLista;
       });
     }
@@ -182,9 +304,12 @@ export default function Profil({ navigation, route }) {
     return <Text>błąd przy ładowaniu czcionki</Text>;
   }
 
-  // Obliczanie końca tygodnia i zakresu etykiety tak jak w kalendarz.js
   const koniecTygodnia = new Date(poczatekTygodnia);
   koniecTygodnia.setDate(koniecTygodnia.getDate() + 6);
+  koniecTygodnia.setHours(23, 59, 59, 999);
+  const poczatekObj = new Date(poczatekTygodnia);
+  poczatekObj.setHours(0, 0, 0, 0);
+
   const zakresEtykieta = `${formatujDateNaPL(poczatekTygodnia).slice(0, 5)} - ${formatujDateNaPL(koniecTygodnia).slice(0, 5)}`;
 
   const poprzedniTydzien = () => {
@@ -207,30 +332,77 @@ export default function Profil({ navigation, route }) {
     const zadanieData = new Date(`${rok}-${miesiac}-${dzien}`);
     if (isNaN(zadanieData.getTime())) return false;
 
-    const poczatek = new Date(poczatekTygodnia);
-    poczatek.setHours(0, 0, 0, 0);
-    const koniec = new Date(koniecTygodnia);
-    koniec.setHours(23, 59, 59, 999);
-
-    return zadanieData >= poczatek && zadanieData <= koniec;
+    return zadanieData >= poczatekObj && zadanieData <= koniecTygodnia;
   };
 
-  const zadaniaBezDaty = zadania.filter(item => !item.data || item.data === 'Brak' || !item.czyWKalendarzu);
-  const zadaniaTygodniowe = zadania.filter(item => item.czyWKalendarzu && czyWWybranymTygodniu(item.data));
+  const przypisaneWspolne = zadaniaWspolne.filter(item => {
+    if (!item.uczestnicy || item.uczestnicy.length === 0) return true;
+    return item.uczestnicy.some(u => {
+      const czystaNazwaUczestnika = u.replace('@', '').trim().toLowerCase();
+      return czystaNazwaUczestnika === nazwaUzytkownika.toLowerCase() || czystaNazwaUczestnika === 'wszyscy';
+    });
+  });
+
+  const wszystkieZadaniaUzytkownika = [...zadaniaPrywatne, ...przypisaneWspolne];
+
+  const zadaniaTygodniowe = [];
+  const zadaniaBezDaty = [];
+
+  wszystkieZadaniaUzytkownika.forEach(item => {
+    const maDate = item.data && item.data !== 'Brak';
+    const wTygodniu = maDate && czyWWybranymTygodniu(item.data);
+
+    // 1. Sprawdzenie czy zadanie pasuje do widoku tygodniowego
+    if (item.czyWKalendarzu && item.typPowtarzania && item.typPowtarzania !== 'jednorazowe') {
+      const datyWystapien = pobierzDatyWystapienWTYgodniu(item, poczatekObj, koniecTygodnia);
+      datyWystapien.forEach((dataWystapienia, index) => {
+        const czyWykonaneDanyDzień = item.wykonaneDni ? !!item.wykonaneDni[dataWystapienia] : !!item.wykonane;
+        zadaniaTygodniowe.push({
+          ...item,
+          id: `${item.id}_${dataWystapienia}_${index}`,
+          oryginalneId: item.id,
+          dataWyswietlana: dataWystapienia,
+          aktualnieWykonane: czyWykonaneDanyDzień
+        });
+      });
+    } else if (maDate && wTygodniu) {
+      const czyWykonaneDanyDzień = item.wykonaneDni ? !!item.wykonaneDni[item.data] : !!item.wykonane;
+      zadaniaTygodniowe.push({
+        ...item,
+        oryginalneId: item.id,
+        dataWyswietlana: item.data,
+        aktualnieWykonane: czyWykonaneDanyDzień
+      });
+    } 
+    
+    // 2. Do sekcji "bez daty" trafiają wyłącznie elementy całkowicie pozbawione daty
+    if (!maDate) {
+      const czyWykonaneDanyDzień = item.wykonaneDni ? !!item.wykonaneDni['Brak'] : !!item.wykonane;
+      zadaniaBezDaty.push({
+        ...item,
+        oryginalneId: item.id,
+        dataWyswietlana: 'Brak',
+        aktualnieWykonane: czyWykonaneDanyDzień
+      });
+    }
+  });
 
   const renderZadanieItem = ({ item }) => {
     const isRozwiniete = rozwinieteId === item.id;
+    const bazoweId = item.oryginalneId || item.id;
+    const czyPrywatne = zadaniaPrywatne.some(z => z.id === bazoweId);
+
     return (
       <View style={styles.zadanieItemContainer}>
         <View style={{ flexDirection: 'row', alignItems: 'center', width: '100%', paddingHorizontal: 10 }}>
           <Checkbox
             style={styles.checkboxStyle}
-            value={item.wykonane}
-            onValueChange={(val) => przelaczWykonane(item.id, val)}
-            color={item.wykonane ? '#4e1f08de' : undefined}
+            value={item.aktualnieWykonane}
+            onValueChange={(val) => przelaczWykonane(item, val)}
+            color={item.aktualnieWykonane ? '#4e1f08de' : undefined}
           />
           <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)} style={{flex: 1}}>
-            <Text style={[styles.itemList, item.wykonane && { textDecorationLine: 'line-through', color: '#777' }]}>
+            <Text style={[styles.itemList, item.aktualnieWykonane && { textDecorationLine: 'line-through', color: '#777' }]}>
               {item.text}
             </Text>
           </TouchableOpacity>
@@ -238,19 +410,22 @@ export default function Profil({ navigation, route }) {
 
         {isRozwiniete && (
           <View style={styles.szczegoly}>                    
-            <Text style={{ fontSize: 16, fontFamily: 'common font' }}>Status: {item.wykonane ? 'wykonane': 'do zrobienia'}</Text>
-            <Text style={{ fontSize: 16, fontFamily: 'common font' }}>Data: {item.data || 'Brak'}</Text>
+            <Text style={{ fontSize: 16, fontFamily: 'common font' }}>Status: {item.aktualnieWykonane ? 'wykonane': 'do zrobienia'}</Text>
+            <Text style={{ fontSize: 16, fontFamily: 'common font' }}>Data: {item.dataWyswietlana || item.data || 'Brak'}</Text>
             <Text style={{ fontSize: 16, fontFamily: 'common font' }}>
               W kalendarzu: {item.czyWKalendarzu ? 'Tak' : 'Nie'}
             </Text>
-            <View style={styles.szczegolyPrzyciskiRow}>
-              <TouchableOpacity onPress={() => otworzEdycje(item)}>
-                <Text style={[styles.przyciskTekst, { color: '#1f3db8b4' }]}>Edytuj</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => usunZadanie(item.id)}>
-                <Text style={[styles.przyciskTekst, { color: '#b13333b4' }]}>Usuń</Text>
-              </TouchableOpacity>
-            </View>
+            
+            {czyPrywatne && (
+              <View style={styles.szczegolyPrzyciskiRow}>
+                <TouchableOpacity onPress={() => otworzEdycje(item)}>
+                  <Text style={[styles.przyciskTekst, { color: '#1f3db8b4' }]}>Edytuj</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => usunZadanie(item)}>
+                  <Text style={[styles.przyciskTekst, { color: '#b13333b4' }]}>Usuń</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         )}
       </View>
@@ -279,7 +454,6 @@ export default function Profil({ navigation, route }) {
           </TouchableOpacity>
         </View>  
 
-        {/* PASEK PRZEŁĄCZANIA TYGODNIA (identyczny jak w kalendarz.js) */}
         <View style={styles.tydzienPasek}>
           <TouchableOpacity onPress={poprzedniTydzien} style={{ paddingHorizontal: 15 }}>
             <Text style={styles.strzalkaText}>◀</Text>
@@ -290,7 +464,6 @@ export default function Profil({ navigation, route }) {
           </TouchableOpacity>
         </View>
 
-        {/* SEKCJA 1: ZADANIA W TYM TYGODNIU */}
         <View style={styles.sekcjaContainer}>
           <Text style={styles.sekcjaTytul}>Zadania w tym tygodniu</Text>
           {zadaniaTygodniowe.length === 0 ? (
@@ -307,9 +480,8 @@ export default function Profil({ navigation, route }) {
           )}
         </View>
 
-        {/* SEKCJA 2: ZADANIA BEZ DATY */}
         <View style={styles.sekcjaContainer}>
-          <Text style={styles.sekcjaTytul}>Zadania bez daty / inne</Text>
+          <Text style={styles.sekcjaTytul}>Zadania bez daty</Text>
           {zadaniaBezDaty.length === 0 ? (
             <Text style={styles.brakZadanText}>Brak zadań bez daty</Text>
           ) : (
@@ -324,7 +496,6 @@ export default function Profil({ navigation, route }) {
           )}
         </View>
 
-        {/* MODAL DO DODAWANIA I EDYCJI */}
         <Modal
           transparent={true}
           visible={openAdd}
@@ -353,12 +524,20 @@ export default function Profil({ navigation, route }) {
               </View>
 
               {czyWKalendarzu && (
-                <TextInput
-                  style={styles.inputText}
-                  placeholder='data wykonania (DD.MM.RRRR)'
-                  onChangeText={(val) => setDataZadania(val)}
-                  value={dataZadania}
-                />
+                <>
+                  <TextInput
+                    style={styles.inputText}
+                    placeholder='data wykonania (DD.MM.RRRR)'
+                    onChangeText={(val) => {
+                      setDataZadania(val);
+                      if (komunikatBleduDaty) setKomunikatBleduDaty('');
+                    }}
+                    value={dataZadania}
+                  />
+                  {komunikatBleduDaty ? (
+                    <Text style={styles.errorText}>{komunikatBleduDaty}</Text>
+                  ) : null}
+                </>
               )}
 
               <View style={styles.modalButtonsRow}>
@@ -456,6 +635,14 @@ const styles = StyleSheet.create({
     margin: 5,
     width: '100%',
     backgroundColor: '#fff',
+  },
+  errorText: {
+    color: '#b13333',
+    fontSize: 14,
+    fontFamily: 'common font',
+    fontWeight: 'bold',
+    textAlign: 'center',
+    marginVertical: 4,
   },
   menuButton: {
     fontSize: 30,
