@@ -1,20 +1,21 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, 
-    Text, 
-    View, 
-    TouchableOpacity, 
-    ScrollView, 
-    Platform 
+import {
+  StyleSheet,
+  Text,
+  View,
+  TouchableOpacity,
+  ScrollView,
+  Platform,
 } from 'react-native';
 import { useFonts } from 'expo-font';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Checkbox from 'expo-checkbox';
-import Sidebar from "../scene/sidebar";
+import Sidebar from '../scene/sidebar';
 import { getSessionUser } from './session';
 
-const API_URL = Platform.OS === 'web' 
-  ? 'http://localhost:5000' 
+const API_URL = Platform.OS === 'web'
+  ? 'http://localhost:5000'
   : 'http://10.0.2.2:5000';
 
 const formatujDateNaPL = (d) => {
@@ -33,21 +34,26 @@ const formatujDateDoBazy = (d) => {
 
 const pobierzPoczatekTygodnia = (data) => {
   const d = new Date(data);
+  d.setHours(0, 0, 0, 0);
   const dzienTygodnia = d.getDay();
   const roznica = d.getDate() - dzienTygodnia + (dzienTygodnia === 0 ? -6 : 1);
-  return new Date(d.setDate(roznica));
+  return new Date(d.getFullYear(), d.getMonth(), roznica);
 };
 
 const parsujDatePL = (dataStr) => {
   if (!dataStr || dataStr === 'Brak') return null;
   const parts = dataStr.split('.');
   if (parts.length !== 3) return null;
-  return new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
+  const dzien = parseInt(parts[0], 10);
+  const miesiac = parseInt(parts[1], 10) - 1;
+  const rok = parseInt(parts[2], 10);
+  if (Number.isNaN(dzien) || Number.isNaN(miesiac) || Number.isNaN(rok)) return null;
+  return new Date(rok, miesiac, dzien);
 };
 
 const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCzlonkow) => {
-  const pula = (item.uczestnicy && item.uczestnicy.length > 0) 
-    ? item.uczestnicy 
+  const pula = (item.uczestnicy && item.uczestnicy.length > 0)
+    ? item.uczestnicy
     : (domyslnaListaCzlonkow.length > 0 ? domyslnaListaCzlonkow : ['Domownicy']);
 
   if (!pula || pula.length === 0) return null;
@@ -55,7 +61,7 @@ const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCz
 
   const przesuniecie = item.przesuniecieRotacji || 0;
   const start = parsujDatePL(item.data);
-  
+
   if (!start || item.typPowtarzania === 'jednorazowe') {
     const idx = ((przesuniecie % pula.length) + pula.length) % pula.length;
     return pula[idx];
@@ -77,6 +83,8 @@ const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCz
 
   if (item.typPowtarzania === 'codziennie') {
     liczbaWystapien = roznicaDni;
+  } else if (item.typPowtarzania === 'co_tydzien') {
+    liczbaWystapien = Math.floor(roznicaDni / 7);
   } else if (item.typPowtarzania === 'co_ile_dni') {
     const interwal = Math.max(1, parseInt(item.interwalDni, 10) || 1);
     liczbaWystapien = Math.floor(roznicaDni / interwal);
@@ -88,9 +96,9 @@ const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCz
       'Środa': 3,
       'Czwartek': 4,
       'Piątek': 5,
-      'Sobota': 6
+      'Sobota': 6,
     };
-    const wybraneNumeryDni = item.dniTygodnia.map(d => mapaDni[d]);
+    const wybraneNumeryDni = item.dniTygodnia.map((d) => mapaDni[d]);
 
     let licznik = 0;
     const tempDate = new Date(start);
@@ -108,34 +116,43 @@ const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCz
 };
 
 const czyZadaniePasujeDoDnia = (zadanie, dataDniaObj) => {
-  if (!zadanie.data || zadanie.data === 'Brak') return false;
+  const dataStartuObj = parsujDatePL(zadanie.data);
+  if (!dataStartuObj) return false;
 
-  const [dz, m, r] = zadanie.data.split('.');
-  const dataStartuObj = new Date(`${r}-${m}-${dz}`);
-  if (dataDniaObj < dataStartuObj) return false;
+  const dzienStartu = new Date(dataStartuObj);
+  dzienStartu.setHours(0, 0, 0, 0);
+
+  const dzienDocelowy = new Date(dataDniaObj);
+  dzienDocelowy.setHours(0, 0, 0, 0);
+
+  if (dzienDocelowy < dzienStartu) return false;
 
   const typ = zadanie.typPowtarzania || 'jednorazowe';
 
   if (typ === 'jednorazowe') {
-    return zadanie.data === formatujDateNaPL(dataDniaObj);
+    return dzienDocelowy.getTime() === dzienStartu.getTime();
   }
 
   if (typ === 'codziennie') {
     return true;
   }
 
+  if (typ === 'co_tydzien') {
+    const roznicaDni = Math.round((dzienDocelowy - dzienStartu) / (1000 * 60 * 60 * 24));
+    return roznicaDni >= 0 && roznicaDni % 7 === 0;
+  }
+
   if (typ === 'co_ile_dni') {
     const interwal = parseInt(zadanie.interwalDni, 10);
     if (!interwal || interwal <= 0) return false;
-    const roznicaCzasu = dataDniaObj - dataStartuObj;
-    const roznicaDni = Math.round(roznicaCzasu / (1000 * 60 * 60 * 24));
+    const roznicaDni = Math.round((dzienDocelowy - dzienStartu) / (1000 * 60 * 60 * 24));
     return roznicaDni >= 0 && roznicaDni % interwal === 0;
   }
 
   if (typ === 'dni_tygodnia') {
     const nazwyDni = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
-    const nazwaDniaDnia = nazwyDni[dataDniaObj.getDay()];
-    return zadanie.dniTygodnia && zadanie.dniTygodnia.includes(nazwaDniaDnia);
+    const nazwaDnia = nazwyDni[dzienDocelowy.getDay()];
+    return Array.isArray(zadanie.dniTygodnia) && zadanie.dniTygodnia.includes(nazwaDnia);
   }
 
   return false;
@@ -159,12 +176,12 @@ export default function Kalendarz({ navigation, route }) {
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
 
-  const pobierzWszystkieZadaniaKalendarza = async () => {
+  const pobierzWszystkieZadaniaKalendarza = useCallback(async () => {
     try {
       const [zapisaneIndywidualne, zapisaneWspolne, zapisaniCzlonkowie] = await Promise.all([
         AsyncStorage.getItem(storage_zadania),
         AsyncStorage.getItem(storage_wspolne),
-        AsyncStorage.getItem(storage_czlonkowie)
+        AsyncStorage.getItem(storage_czlonkowie),
       ]);
 
       if (zapisaniCzlonkowie) {
@@ -173,60 +190,79 @@ export default function Kalendarz({ navigation, route }) {
 
       let wszystkie = [];
       if (zapisaneIndywidualne !== null) {
-        const prywatne = JSON.parse(zapisaneIndywidualne).map(z => ({ ...z, isWspolne: false }));
+        const prywatne = JSON.parse(zapisaneIndywidualne).map((z) => ({
+          ...z,
+          isWspolne: false,
+          czyWKalendarzu: z.czyWKalendarzu ?? true,
+        }));
         wszystkie = [...wszystkie, ...prywatne];
       }
       if (zapisaneWspolne !== null) {
-        const wspolne = JSON.parse(zapisaneWspolne).map(z => ({ ...z, isWspolne: true }));
+        const wspolne = JSON.parse(zapisaneWspolne).map((z) => ({
+          ...z,
+          isWspolne: true,
+          czyWKalendarzu: z.czyWKalendarzu ?? true,
+        }));
         wszystkie = [...wszystkie, ...wspolne];
       }
 
-      const przefiltrowane = wszystkie.filter(zadanie => zadanie.czyWKalendarzu === true);
+      const przefiltrowane = wszystkie.filter((zadanie) => zadanie.czyWKalendarzu !== false);
       setZadaniaKalendarza(przefiltrowane);
     } catch (error) {
-      console.error("Błąd podczas pobierania zadań kalendarza:", error);
+      console.error('Błąd podczas pobierania zadań kalendarza:', error);
     }
-  };
+  }, [storage_zadania, storage_wspolne, storage_czlonkowie]);
 
   useEffect(() => {
     pobierzWszystkieZadaniaKalendarza();
-  }, [storage_zadania, storage_wspolne, storage_czlonkowie]);
+  }, [pobierzWszystkieZadaniaKalendarza]);
 
-  const przelaczWykonaneWKalendarzu = async (item, dataWyswietlana, nowyStan) => {
-    if (!item.isWspolne) return; 
+  useEffect(() => {
+    if (!navigation?.addListener) return;
+    const unsubscribe = navigation.addListener('focus', () => {
+      pobierzWszystkieZadaniaKalendarza();
+    });
+    return unsubscribe;
+  }, [navigation, pobierzWszystkieZadaniaKalendarza]);
 
+  const przelaczWykonaneWKalendarzu = async (item, dzienObj, nowyStan) => {
+    if (!item.isWspolne) return;
+
+    const dataWyswietlana = dzienObj.displayDate;
     const bazoweId = item.oryginalneId || item.id;
-    
+
     const zapisaneWspolne = await AsyncStorage.getItem(storage_wspolne);
     if (zapisaneWspolne) {
       let listaWspolnych = JSON.parse(zapisaneWspolne);
-      const czyIstniejeWspolne = listaWspolnych.some(z => z.id === bazoweId);
+      const czyIstniejeWspolne = listaWspolnych.some((z) => z.id === bazoweId);
 
       if (czyIstniejeWspolne) {
-        listaWspolnych = listaWspolnych.map(zadanie => {
+        listaWspolnych = listaWspolnych.map((zadanie) => {
           if (zadanie.id === bazoweId) {
             const wykorDni = zadanie.wykonaneDni || {};
             return {
               ...zadanie,
-              wykonaneDni: { ...wykorDni, [dataWyswietlana]: nowyStan }
+              wykonaneDni: { ...wykorDni, [dataWyswietlana]: nowyStan },
             };
           }
           return zadanie;
         });
         await AsyncStorage.setItem(storage_wspolne, JSON.stringify(listaWspolnych));
 
-        try {
-          await fetch(`${API_URL}/czas_wykonania`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              id_uzytkownika: idUzytkownika,
-              nazwa_zadania: item.text,
-              data: dataWyswietlana
-            })
-          });
-        } catch (err) {
-          console.error('Błąd synchronizacji z tabelą czas_wykonania:', err);
+        if (nowyStan && item.id_zadania) {
+          try {
+            await fetch(`${API_URL}/api/wykonania`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id_zadania: item.id_zadania,
+                id_uzytkownika: idUzytkownika,
+                data_wykonania: dzienObj.isoDate,
+              }),
+            });
+          } catch (err) {
+            console.error('Błąd synchronizacji z tabelą czas_wykonania:', err);
+          }
         }
 
         pobierzWszystkieZadaniaKalendarza();
@@ -290,7 +326,7 @@ export default function Kalendarz({ navigation, route }) {
           </View>
 
           {dniTygodnia.map((dzien) => {
-            const zadaniaDlaDnia = zadaniaKalendarza.filter((z) => 
+            const zadaniaDlaDnia = zadaniaKalendarza.filter((z) =>
               czyZadaniePasujeDoDnia(z, dzien.objDate)
             );
 
@@ -314,7 +350,7 @@ export default function Kalendarz({ navigation, route }) {
                         wykonawcaWDniu = aktualnaOsoba.startsWith('@') ? aktualnaOsoba : `@${aktualnaOsoba}`;
                       }
                     } else if (zadanie.isWspolne && zadanie.uczestnicy && zadanie.uczestnicy.length > 0) {
-                      wykonawcaWDniu = zadanie.uczestnicy.map(u => u.startsWith('@') ? u : `@${u}`).join(', ');
+                      wykonawcaWDniu = zadanie.uczestnicy.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(', ');
                     }
 
                     return (
@@ -323,11 +359,16 @@ export default function Kalendarz({ navigation, route }) {
                           <Checkbox
                             style={styles.checkboxStyle}
                             value={czyWykonane}
-                            onValueChange={(val) => przelaczWykonaneWKalendarzu(zadanie, dzien.displayDate, val)}
+                            onValueChange={(val) => przelaczWykonaneWKalendarzu(zadanie, dzien, val)}
                             color={czyWykonane ? '#4e1f08de' : undefined}
                           />
                         )}
-                        <Text style={[styles.zadanieTresc, czyWykonane && zadanie.isWspolne && { textDecorationLine: 'line-through', color: '#777' }]}>
+                        <Text
+                          style={[
+                            styles.zadanieTresc,
+                            czyWykonane && zadanie.isWspolne && { textDecorationLine: 'line-through', color: '#777' },
+                          ]}
+                        >
                           {zadanie.text}
                         </Text>
                         {wykonawcaWDniu ? (
@@ -339,12 +380,12 @@ export default function Kalendarz({ navigation, route }) {
                 )}
               </View>
             );
-          })} 
-        </View>  
-      </View> 
+          })}
+        </View>
+      </View>
 
-      {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)}/> : null}
-      <StatusBar style="auto" />     
+      {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)} /> : null}
+      <StatusBar style="auto" />
     </ScrollView>
   );
 }
@@ -390,7 +431,7 @@ const styles = StyleSheet.create({
     fontFamily: 'common font',
     textAlign: 'center',
   },
-  normalTextMenu: {    
+  normalTextMenu: {
     fontSize: 22,
     color: 'black',
     fontFamily: 'common font',
