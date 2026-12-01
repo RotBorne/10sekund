@@ -1,27 +1,27 @@
 import { StatusBar } from 'expo-status-bar';
-import { 
-  StyleSheet, 
-  Text, 
-  View, 
-  TouchableOpacity, 
+import {
+  StyleSheet,
+  Text,
+  View,
+  TouchableOpacity,
   TextInput,
-  Platform, 
+  Platform,
   FlatList,
   Button,
   Modal,
   ScrollView,
-  Alert 
+  Alert,
 } from 'react-native';
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Checkbox from 'expo-checkbox';
 
-import Sidebar from "../scene/sidebar";
+import Sidebar from '../scene/sidebar';
 import { getSessionUser } from './session';
 
-const API_URL = Platform.OS === 'web' 
-  ? 'http://localhost:5000' 
+const API_URL = Platform.OS === 'web'
+  ? 'http://localhost:5000'
   : 'http://10.0.2.2:5000';
 
 const pokazKomunikat = (tytul, tresc) => {
@@ -34,7 +34,7 @@ const pokazKomunikat = (tytul, tresc) => {
 
 const walidujDate = (dataStr) => {
   if (!dataStr || dataStr.trim() === '') return true;
-  
+
   const regex = /^(\d{2})\.(\d{2})\.(\d{4})$/;
   const match = dataStr.match(regex);
   if (!match) return false;
@@ -60,8 +60,8 @@ const parsujDatePL = (dataStr) => {
 };
 
 const obliczAktualnegoWykonawce = (item, domyslnaListaCzlonkow) => {
-  const pula = (item.uczestnicy && item.uczestnicy.length > 0) 
-    ? item.uczestnicy 
+  const pula = (item.uczestnicy && item.uczestnicy.length > 0)
+    ? item.uczestnicy
     : (domyslnaListaCzlonkow.length > 0 ? domyslnaListaCzlonkow : ['Domownicy']);
 
   if (!pula || pula.length === 0) return null;
@@ -69,7 +69,7 @@ const obliczAktualnegoWykonawce = (item, domyslnaListaCzlonkow) => {
 
   const przesuniecie = item.przesuniecieRotacji || 0;
   const start = parsujDatePL(item.data);
-  
+
   if (!start || item.typPowtarzania === 'jednorazowe') {
     const idx = ((przesuniecie % pula.length) + pula.length) % pula.length;
     return pula[idx];
@@ -91,6 +91,8 @@ const obliczAktualnegoWykonawce = (item, domyslnaListaCzlonkow) => {
 
   if (item.typPowtarzania === 'codziennie') {
     liczbaWystapien = roznicaDni;
+  } else if (item.typPowtarzania === 'co_tydzien') {
+    liczbaWystapien = Math.floor(roznicaDni / 7);
   } else if (item.typPowtarzania === 'co_ile_dni') {
     const interwal = Math.max(1, parseInt(item.interwalDni, 10) || 1);
     liczbaWystapien = Math.floor(roznicaDni / interwal);
@@ -102,9 +104,9 @@ const obliczAktualnegoWykonawce = (item, domyslnaListaCzlonkow) => {
       'Środa': 3,
       'Czwartek': 4,
       'Piątek': 5,
-      'Sobota': 6
+      'Sobota': 6,
     };
-    const wybraneNumeryDni = item.dniTygodnia.map(d => mapaDni[d]);
+    const wybraneNumeryDni = item.dniTygodnia.map((d) => mapaDni[d]);
 
     let licznik = 0;
     const tempDate = new Date(start);
@@ -121,6 +123,16 @@ const obliczAktualnegoWykonawce = (item, domyslnaListaCzlonkow) => {
   return pula[indeks];
 };
 
+const pobierzNazwePowtarzania = (typPowtarzania, interwalDni) => {
+  if (typPowtarzania === 'codziennie') return 'Codziennie';
+  if (typPowtarzania === 'co_tydzien') return 'Co tydzień';
+  if (typPowtarzania === 'co_ile_dni') {
+    return interwalDni.trim() ? `Co ${interwalDni.trim()} dni` : 'Co X dni';
+  }
+  if (typPowtarzania === 'dni_tygodnia') return 'Dni tygodnia';
+  return 'Jednorazowe';
+};
+
 export default function ZadaniaWspolne({ navigation, route }) {
   const currentUser = route?.params?.user || getSessionUser();
   const kodRodziny = currentUser?.kod_rodziny || 'brak_kodu';
@@ -132,15 +144,15 @@ export default function ZadaniaWspolne({ navigation, route }) {
   const [openAdd, setOpenAdd] = useState(false);
   const [zadania, setZadania] = useState([]);
   const [listaCzlonkow, setListaCzlonkow] = useState([]);
-  
+
   const [rozwinieteId, setRozwinieteId] = useState(null);
   const [edytowaneId, setEdytowaneId] = useState(null);
 
   const [text, setText] = useState('');
-  const [dataZadania, setDataZadania] = useState(''); 
-  const [typPowtarzania, setTypPowtarzania] = useState('jednorazowe'); 
-  const [interwalDni, setInterwalDni] = useState(''); 
-  const [czyRotowac, setCzyRotowac] = useState(false); 
+  const [dataZadania, setDataZadania] = useState('');
+  const [typPowtarzania, setTypPowtarzania] = useState('jednorazowe');
+  const [interwalDni, setInterwalDni] = useState('');
+  const [czyRotowac, setCzyRotowac] = useState(false);
   const [wybraneDniTygodnia, setWybraneDniTygodnia] = useState({
     Poniedziałek: false,
     Wtorek: false,
@@ -155,26 +167,26 @@ export default function ZadaniaWspolne({ navigation, route }) {
   const dniTygodniaLista = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
 
   const przelaczDzieńTygodnia = (dzien) => {
-    setWybraneDniTygodnia(prev => ({
+    setWybraneDniTygodnia((prev) => ({
       ...prev,
-      [dzien]: !prev[dzien]
+      [dzien]: !prev[dzien],
     }));
   };
 
   const przelaczUczestnika = (osoba) => {
-    setWybraniUczestnicy(prev => ({
+    setWybraniUczestnicy((prev) => ({
       ...prev,
-      [osoba]: !prev[osoba]
+      [osoba]: !prev[osoba],
     }));
   };
 
   const przesunRotacje = (id) => {
     setZadania((poprzednie) => {
-      const nowaLista = poprzednie.map(zadanie => {
+      const nowaLista = poprzednie.map((zadanie) => {
         if (zadanie.id === id) {
           return {
             ...zadanie,
-            przesuniecieRotacji: (zadanie.przesuniecieRotacji || 0) + 1
+            przesuniecieRotacji: (zadanie.przesuniecieRotacji || 0) + 1,
           };
         }
         return zadanie;
@@ -186,7 +198,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
   const usunZadanie = (id) => {
     setZadania((poprzednie) => {
-      const nowaLista = poprzednie.filter(zadanie => zadanie.id !== id);
+      const nowaLista = poprzednie.filter((zadanie) => zadanie.id !== id);
       szybkiZapis(nowaLista);
       return nowaLista;
     });
@@ -203,7 +215,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
     setInterwalDni('');
     setCzyRotowac(false);
     setWybraneDniTygodnia({
-      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false
+      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false,
     });
     setWybraniUczestnicy({});
     setOpenAdd(true);
@@ -216,13 +228,13 @@ export default function ZadaniaWspolne({ navigation, route }) {
     setTypPowtarzania(item.typPowtarzania || 'jednorazowe');
     setInterwalDni(item.interwalDni || '');
     setCzyRotowac(!!item.czyRotowac);
-    
+
     const noweDni = {
-      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false
+      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false,
     };
     if (item.dniTygodnia && Array.isArray(item.dniTygodnia)) {
-      item.dniTygodnia.forEach(dzien => {
-        if (noweDni.hasOwnProperty(dzien)) {
+      item.dniTygodnia.forEach((dzien) => {
+        if (Object.prototype.hasOwnProperty.call(noweDni, dzien)) {
           noweDni[dzien] = true;
         }
       });
@@ -231,7 +243,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
     const nowicjuszeUczestnicy = {};
     if (item.uczestnicy && Array.isArray(item.uczestnicy)) {
-      item.uczestnicy.forEach(osoba => {
+      item.uczestnicy.forEach((osoba) => {
         nowicjuszeUczestnicy[osoba] = true;
       });
     }
@@ -239,7 +251,45 @@ export default function ZadaniaWspolne({ navigation, route }) {
     setOpenAdd(true);
   };
 
-  const dodajLubEdytujZadanie = () => {
+  const zapiszZadanieWBazie = async (zadanieObj, loginyDocelowe) => {
+    const domyslnyLogin = currentUser?.login || currentUser?.nazwa;
+    const listaLoginy = Array.isArray(loginyDocelowe) && loginyDocelowe.length > 0
+      ? loginyDocelowe
+      : (domyslnyLogin ? [domyslnyLogin] : []);
+
+    if (listaLoginy.length === 0 && !currentUser?.id_uzytkownika) {
+      pokazKomunikat('Uwaga', 'Brak zalogowanego użytkownika — zadanie zapisano tylko lokalnie.');
+      return null;
+    }
+
+    try {
+      const response = await fetch(`${API_URL}/api/zadania`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nazwa_zadania: zadanieObj.text,
+          czas_powtarzania: zadanieObj.czasPowtarzania,
+          loginy: listaLoginy,
+          login: listaLoginy[0] || domyslnyLogin,
+          id_uzytkownika: currentUser?.id_uzytkownika,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        pokazKomunikat('Błąd bazy danych', data.error || 'Nie udało się zapisać zadania w bazie.');
+        return null;
+      }
+
+      return data.zadania || (data.zadanie ? [data.zadanie] : null);
+    } catch (err) {
+      console.error('Błąd połączenia przy zapisie zadania w bazie:', err);
+      pokazKomunikat('Błąd połączenia', 'Nie udało się połączyć z serwerem (sprawdź czy działa node server.js na porcie 5000).');
+      return null;
+    }
+  };
+
+  const dodajLubEdytujZadanie = async () => {
     if (text.trim() === '') {
       pokazKomunikat('Błąd', 'Treść zadania nie może być pusta.');
       return;
@@ -252,35 +302,38 @@ export default function ZadaniaWspolne({ navigation, route }) {
       const miesiac = String(dzisiejsza.getMonth() + 1).padStart(2, '0');
       const rok = dzisiejsza.getFullYear();
       finalnaData = `${dzien}.${miesiac}.${rok}`;
-    } else {
-      if (!walidujDate(finalnaData)) {
-        pokazKomunikat('Błąd', 'Wpisz poprawna date');
-        return;
-      }
+    } else if (!walidujDate(finalnaData)) {
+      pokazKomunikat('Błąd', 'Wpisz poprawna date');
+      return;
     }
 
-    const aktywneDni = Object.keys(wybraneDniTygodnia).filter(dzien => wybraneDniTygodnia[dzien]);
-    const wybraniLista = Object.keys(wybraniUczestnicy).filter(osoba => wybraniUczestnicy[osoba]);
+    const aktywneDni = Object.keys(wybraneDniTygodnia).filter((dzien) => wybraneDniTygodnia[dzien]);
+    const wybraniLista = Object.keys(wybraniUczestnicy).filter((osoba) => wybraniUczestnicy[osoba]);
 
     const pulaOsob = wybraniLista.length > 0 ? wybraniLista : listaCzlonkow;
-    if (czyRotowac && pulaOsob.length < 2) {
+    const aktywnaRotacja = typPowtarzania !== 'jednorazowe' && czyRotowac;
+
+    if (aktywnaRotacja && pulaOsob.length < 2) {
       pokazKomunikat('Błąd', 'Aby włączyć rotację, rodzina lub zaznaczeni uczestnicy muszą liczyć co najmniej 2 osoby.');
       return;
     }
 
+    const nazwaPowtarzania = pobierzNazwePowtarzania(typPowtarzania, interwalDni);
+
     if (edytowaneId !== null) {
       setZadania((poprzednie) => {
-        const nowaLista = poprzednie.map(zadanie => {
+        const nowaLista = poprzednie.map((zadanie) => {
           if (zadanie.id === edytowaneId) {
             return {
               ...zadanie,
               text: text.trim(),
               data: finalnaData,
-              typPowtarzania: typPowtarzania,
+              typPowtarzania,
+              czasPowtarzania: nazwaPowtarzania,
               interwalDni: interwalDni.trim(),
               dniTygodnia: aktywneDni,
               uczestnicy: wybraniLista,
-              czyRotowac: typPowtarzania !== 'jednorazowe' ? czyRotowac : false,
+              czyRotowac: aktywnaRotacja,
             };
           }
           return zadanie;
@@ -289,19 +342,30 @@ export default function ZadaniaWspolne({ navigation, route }) {
         return nowaLista;
       });
     } else {
+      const domyslnyLogin = currentUser?.login || currentUser?.nazwa || 'Użytkownik';
+      const osobyDoZapisu = aktywnaRotacja
+        ? pulaOsob
+        : (wybraniLista.length > 0 ? wybraniLista : [domyslnyLogin]);
+
       const noweZadanie = {
         text: text.trim(),
         id: Math.random().toString(),
         data: finalnaData,
         czyWKalendarzu: true,
-        typPowtarzania: typPowtarzania,
+        typPowtarzania,
+        czasPowtarzania: nazwaPowtarzania,
         interwalDni: interwalDni.trim(),
         dniTygodnia: aktywneDni,
         uczestnicy: wybraniLista,
-        czyRotowac: typPowtarzania !== 'jednorazowe' ? czyRotowac : false,
+        czyRotowac: aktywnaRotacja,
         przesuniecieRotacji: 0,
-        dodanyPrzez: currentUser?.login || currentUser?.nazwa || 'Użytkownik',
+        dodanyPrzez: domyslnyLogin,
       };
+
+      const zapisaneZBazy = await zapiszZadanieWBazie(noweZadanie, osobyDoZapisu);
+      if (Array.isArray(zapisaneZBazy) && zapisaneZBazy.length > 0) {
+        noweZadanie.id_zadania = zapisaneZBazy[0].id_zadania;
+      }
 
       setZadania((poprzednie) => {
         const nowaLista = [noweZadanie, ...poprzednie];
@@ -316,14 +380,13 @@ export default function ZadaniaWspolne({ navigation, route }) {
     setInterwalDni('');
     setCzyRotowac(false);
     setWybraneDniTygodnia({
-      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false
+      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false,
     });
     setWybraniUczestnicy({});
     setEdytowaneId(null);
     setOpenAdd(false);
   };
 
-  // Tutaj odbywa się pobieranie danych (zadania z pamięci + zapytanie do API o członków rodziny)
   useEffect(() => {
     const wczytajDane = async () => {
       try {
@@ -336,13 +399,16 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
         if (kodRodziny && kodRodziny !== 'brak_kodu') {
           try {
-            // ZAPYTANIE DO API:
-            const response = await fetch(`${API_URL}/api/rodzina/${kodRodziny}`);
+            const response = await fetch(`${API_URL}/api/rodzina/${encodeURIComponent(kodRodziny)}/czlonkowie`);
             if (response.ok) {
               const pobraniCzlonkowie = await response.json();
-              if (Array.isArray(pobraniCzlonkowie) && pobraniCzlonkowie.length > 0) {
-                setListaCzlonkow(pobraniCzlonkowie);
-                await AsyncStorage.setItem(storage_czlonkowie, JSON.stringify(pobraniCzlonkowie));
+              const loginy = Array.isArray(pobraniCzlonkowie)
+                ? pobraniCzlonkowie.map((c) => (typeof c === 'string' ? c : c?.login)).filter(Boolean)
+                : [];
+
+              if (loginy.length > 0) {
+                setListaCzlonkow(loginy);
+                await AsyncStorage.setItem(storage_czlonkowie, JSON.stringify(loginy));
                 return;
               }
             }
@@ -371,7 +437,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
       await AsyncStorage.setItem(storage_zadania, JSON.stringify(nowaLista));
     } catch (error) {
       console.error('Błąd podczas zapisywania zadań!', error);
-    }    
+    }
   };
 
   const [fontsLoaded] = useFonts({
@@ -395,7 +461,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
     return isoA.localeCompare(isoB);
   });
 
-  return ( 
+  return (
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
@@ -406,7 +472,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
       </View>
 
       <ScrollView contentContainerStyle={styles.body}>
-        <View style={{alignItems: 'center', width: '100%'}}>
+        <View style={{ alignItems: 'center', width: '100%' }}>
           <Text style={styles.blackHeaderText}>Zadania</Text>
         </View>
 
@@ -422,13 +488,8 @@ export default function ZadaniaWspolne({ navigation, route }) {
           contentContainerStyle={{ alignItems: 'center' }}
           renderItem={({ item }) => {
             const isRozwiniete = rozwinieteId === item.id;
-            
-            let tekstPowtorzenia = 'Jednorazowe';
-            if (item.typPowtarzania === 'codziennie') tekstPowtorzenia = 'codziennie';
-            else if (item.typPowtarzania === 'co_ile_dni' && item.interwalDni) tekstPowtorzenia = `${item.interwalDni} dni`;
-            else if (item.typPowtarzania === 'dni_tygodnia' && item.dniTygodnia && item.dniTygodnia.length > 0) {
-              tekstPowtorzenia = item.dniTygodnia.map(d => d.slice(0, 3).toLowerCase()).join(' ');
-            }
+
+            const tekstPowtorzenia = item.czasPowtarzania || pobierzNazwePowtarzania(item.typPowtarzania, item.interwalDni);
 
             let tekstUczestnikow = 'Wszyscy';
             const aktywnyWykonawca = item.czyRotowac ? obliczAktualnegoWykonawce(item, listaCzlonkow) : null;
@@ -436,17 +497,17 @@ export default function ZadaniaWspolne({ navigation, route }) {
             if (item.czyRotowac && aktywnyWykonawca) {
               tekstUczestnikow = `🔄 ${aktywnyWykonawca.startsWith('@') ? aktywnyWykonawca : '@' + aktywnyWykonawca}`;
             } else if (item.uczestnicy && item.uczestnicy.length > 0) {
-              tekstUczestnikow = item.uczestnicy.map(u => u.startsWith('@') ? u : `@${u}`).join(' ');
+              tekstUczestnikow = item.uczestnicy.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(' ');
             }
 
             return (
               <View style={styles.zadanieItemContainer}>
                 <View style={styles.kartaZadania}>
-                  <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)} style={{width: '100%'}}>
+                  <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)} style={{ width: '100%' }}>
                     <Text style={styles.kartaTytul}>
                       {item.text}
                     </Text>
-                    
+
                     <View style={styles.kartaDolRzad}>
                       <View style={styles.badgePowtorzenia}>
                         <Text style={styles.badgeTekst}>{tekstPowtorzenia}</Text>
@@ -458,7 +519,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
                   </TouchableOpacity>
 
                   {isRozwiniete && (
-                    <View style={styles.szczegoly}>                    
+                    <View style={styles.szczegoly}>
                       <Text style={styles.szczegolyTekst}>Data startu: {item.data || 'Brak'}</Text>
                       <Text style={styles.szczegolyTekst}>Dodane przez: {item.dodanyPrzez || 'Nieznany'}</Text>
 
@@ -485,7 +546,6 @@ export default function ZadaniaWspolne({ navigation, route }) {
           }}
         />
 
-        {/* MODAL DO DODAWANIA I EDYCJI ZADANIA */}
         <Modal
           transparent={true}
           visible={openAdd}
@@ -496,14 +556,14 @@ export default function ZadaniaWspolne({ navigation, route }) {
               <Text style={styles.modalTitle}>
                 {edytowaneId !== null ? 'Edytuj zadanie' : 'Nowe zadanie'}
               </Text>
-              
+
               <TextInput
                 style={styles.inputText}
                 placeholder='treść zadania'
                 onChangeText={(val) => setText(val)}
                 value={text}
               />
-              
+
               <TextInput
                 style={styles.inputText}
                 placeholder='data rozpoczęcia (DD.MM.RRRR)'
@@ -511,10 +571,10 @@ export default function ZadaniaWspolne({ navigation, route }) {
                 value={dataZadania}
               />
 
-              <Text style={[styles.normalText, {fontSize: 18, marginTop: 10}]}>Powtarzanie:</Text>
-              <View style={{flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 5}}>
-                <TouchableOpacity 
-                  style={[styles.chipButton, typPowtarzania === 'jednorazowe' && styles.chipActive]} 
+              <Text style={[styles.normalText, { fontSize: 18, marginTop: 10 }]}>Powtarzanie:</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 5 }}>
+                <TouchableOpacity
+                  style={[styles.chipButton, typPowtarzania === 'jednorazowe' && styles.chipActive]}
                   onPress={() => {
                     setTypPowtarzania('jednorazowe');
                     setCzyRotowac(false);
@@ -523,22 +583,29 @@ export default function ZadaniaWspolne({ navigation, route }) {
                   <Text style={[styles.chipText, typPowtarzania === 'jednorazowe' && styles.chipTextActive]}>Jednorazowe</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity 
-                  style={[styles.chipButton, typPowtarzania === 'codziennie' && styles.chipActive]} 
+                <TouchableOpacity
+                  style={[styles.chipButton, typPowtarzania === 'codziennie' && styles.chipActive]}
                   onPress={() => setTypPowtarzania('codziennie')}
                 >
                   <Text style={[styles.chipText, typPowtarzania === 'codziennie' && styles.chipTextActive]}>Codziennie</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity 
-                  style={[styles.chipButton, typPowtarzania === 'co_ile_dni' && styles.chipActive]} 
+                <TouchableOpacity
+                  style={[styles.chipButton, typPowtarzania === 'co_tydzien' && styles.chipActive]}
+                  onPress={() => setTypPowtarzania('co_tydzien')}
+                >
+                  <Text style={[styles.chipText, typPowtarzania === 'co_tydzien' && styles.chipTextActive]}>Co tydzień</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.chipButton, typPowtarzania === 'co_ile_dni' && styles.chipActive]}
                   onPress={() => setTypPowtarzania('co_ile_dni')}
                 >
                   <Text style={[styles.chipText, typPowtarzania === 'co_ile_dni' && styles.chipTextActive]}>Co X dni</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity 
-                  style={[styles.chipButton, typPowtarzania === 'dni_tygodnia' && styles.chipActive]} 
+                <TouchableOpacity
+                  style={[styles.chipButton, typPowtarzania === 'dni_tygodnia' && styles.chipActive]}
                   onPress={() => setTypPowtarzania('dni_tygodnia')}
                 >
                   <Text style={[styles.chipText, typPowtarzania === 'dni_tygodnia' && styles.chipTextActive]}>Dni tygodnia</Text>
@@ -556,11 +623,11 @@ export default function ZadaniaWspolne({ navigation, route }) {
               )}
 
               {typPowtarzania === 'dni_tygodnia' && (
-                <View style={{width: '100%', marginVertical: 5, paddingHorizontal: 5}}>
-                  <Text style={[styles.normalText, {fontSize: 14, textAlign: 'center', marginBottom: 5}]}>Wybierz dni tygodnia:</Text>
+                <View style={{ width: '100%', marginVertical: 5, paddingHorizontal: 5 }}>
+                  <Text style={[styles.normalText, { fontSize: 14, textAlign: 'center', marginBottom: 5 }]}>Wybierz dni tygodnia:</Text>
                   {dniTygodniaLista.map((dzien) => (
-                    <View key={dzien} style={{flexDirection: 'row', alignItems: 'center', marginVertical: 3, justifyContent: 'space-between', paddingHorizontal: 20}}>
-                      <Text style={{fontSize: 16, fontFamily: 'common font'}}>{dzien}</Text>
+                    <View key={dzien} style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 3, justifyContent: 'space-between', paddingHorizontal: 20 }}>
+                      <Text style={{ fontSize: 16, fontFamily: 'common font' }}>{dzien}</Text>
                       <Checkbox
                         style={styles.checkboxStyle}
                         value={wybraneDniTygodnia[dzien]}
@@ -572,16 +639,16 @@ export default function ZadaniaWspolne({ navigation, route }) {
                 </View>
               )}
 
-              <Text style={[styles.normalText, {fontSize: 18, marginTop: 10}]}>Przypisz wykonawców:</Text>
-              <View style={{width: '100%', marginVertical: 5, paddingHorizontal: 5}}>
+              <Text style={[styles.normalText, { fontSize: 18, marginTop: 10 }]}>Przypisz wykonawców:</Text>
+              <View style={{ width: '100%', marginVertical: 5, paddingHorizontal: 5 }}>
                 {listaCzlonkow.length === 0 ? (
-                  <Text style={{fontSize: 14, fontStyle: 'italic', color: '#555', textAlign: 'center', marginVertical: 5}}>
+                  <Text style={{ fontSize: 14, fontStyle: 'italic', color: '#555', textAlign: 'center', marginVertical: 5 }}>
                     Brak członków w rodzinie.
                   </Text>
                 ) : (
                   listaCzlonkow.map((osoba) => (
-                    <View key={osoba} style={{flexDirection: 'row', alignItems: 'center', marginVertical: 3, justifyContent: 'space-between', paddingHorizontal: 20}}>
-                      <Text style={{fontSize: 16, fontFamily: 'common font'}}>{osoba}</Text>
+                    <View key={osoba} style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 3, justifyContent: 'space-between', paddingHorizontal: 20 }}>
+                      <Text style={{ fontSize: 16, fontFamily: 'common font' }}>{osoba}</Text>
                       <Checkbox
                         style={styles.checkboxStyle}
                         value={!!wybraniUczestnicy[osoba]}
@@ -595,11 +662,11 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
               {typPowtarzania !== 'jednorazowe' && (
                 <View style={styles.rotacjaBox}>
-                  <View style={{flex: 1, paddingRight: 10}}>
-                    <Text style={{fontSize: 16, fontWeight: 'bold', fontFamily: 'common font'}}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={{ fontSize: 16, fontWeight: 'bold', fontFamily: 'common font' }}>
                       Rotuj wykonawców po kolei
                     </Text>
-                    <Text style={{fontSize: 12, color: '#444', fontFamily: 'common font'}}>
+                    <Text style={{ fontSize: 12, color: '#444', fontFamily: 'common font' }}>
                       Automatycznie zmienia osobę przy każdym powtórzeniu zadania (jeśli nikogo nie zaznaczysz, rotuje wszystkich).
                     </Text>
                   </View>
@@ -614,21 +681,20 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
               <View style={styles.modalButtonsRow}>
                 <Button onPress={() => setOpenAdd(false)} title='Anuluj' color='#6b3727' />
-                <Button 
-                  onPress={dodajLubEdytujZadanie} 
-                  title={edytowaneId !== null ? 'Zapisz' : 'Dodaj'} 
-                  color='#3a0e00bb' 
+                <Button
+                  onPress={dodajLubEdytujZadanie}
+                  title={edytowaneId !== null ? 'Zapisz' : 'Dodaj'}
+                  color='#3a0e00bb'
                 />
               </View>
             </View>
           </ScrollView>
         </Modal>
-
       </ScrollView>
 
       {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)} /> : null}
-      <StatusBar style="auto" />    
-    </View> 
+      <StatusBar style="auto" />
+    </View>
   );
 }
 
@@ -647,14 +713,14 @@ const styles = StyleSheet.create({
     paddingTop: 30,
     paddingHorizontal: 5,
   },
-  normalText: {    
+  normalText: {
     fontSize: 22,
     color: 'black',
     fontFamily: 'common font',
     textAlign: 'left',
     marginTop: 5,
   },
-  normalTextMenu: {    
+  normalTextMenu: {
     fontSize: 22,
     color: 'black',
     fontFamily: 'common font',
@@ -828,19 +894,19 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   szczegolyTekst: {
-    fontSize: 16, 
+    fontSize: 16,
     fontFamily: 'common font',
     marginVertical: 2,
   },
   szczegolyPrzyciskiRow: {
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     marginTop: 8,
     paddingHorizontal: 4,
   },
   przyciskTekst: {
-    fontSize: 16, 
-    fontFamily: 'common font', 
+    fontSize: 16,
+    fontFamily: 'common font',
     fontWeight: 'bold',
     margin: 2,
   },
@@ -863,5 +929,5 @@ const styles = StyleSheet.create({
   },
   chipTextActive: {
     color: 'white',
-  }
+  },
 });

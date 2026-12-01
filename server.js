@@ -15,22 +15,6 @@ const pool = new pkg.Pool({
   port: 5432,
 });
 
-const normalizujDateDoSql = (wartoscDaty) => {
-  if (!wartoscDaty) return null;
-  if (typeof wartoscDaty === 'string') {
-    const trimmed = wartoscDaty.trim();
-    const dopasowaniePl = trimmed.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
-    if (dopasowaniePl) {
-      return `${dopasowaniePl[3]}-${dopasowaniePl[2]}-${dopasowaniePl[1]}`;
-    }
-    const dopasowanieIso = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
-    if (dopasowanieIso) {
-      return dopasowanieIso[1];
-    }
-  }
-  return wartoscDaty;
-};
-
 const pobierzLubUtworzIdUzytkownika = async (login) => {
   const cleanLogin = String(login).trim();
   const existing = await pool.query(
@@ -52,6 +36,25 @@ const pobierzLubUtworzIdUzytkownika = async (login) => {
 
 app.get('/', (req, res) => {
   res.send('Serwer aplikacji Co Kto? działa poprawnie!');
+});
+
+app.get('/api/rodzina/:kod_rodziny/czlonkowie', async (req, res) => {
+  const { kod_rodziny } = req.params;
+
+  try {
+    const result = await pool.query(
+      `SELECT l.login, u.id_uzytkownika, u.typ_mieszkanca, u.czy_na_wyjezdzie
+       FROM logowanie l
+       LEFT JOIN uzytkownicy u ON u.login = l.login
+       WHERE l.kod_rodziny = $1
+       ORDER BY l.login ASC`,
+      [String(kod_rodziny)]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Błąd pobierania członków rodziny:', err.message);
+    res.status(500).json({ error: 'Błąd serwera podczas pobierania członków rodziny' });
+  }
 });
 
 app.post('/api/rejestracja', async (req, res) => {
@@ -210,16 +213,15 @@ app.get('/api/zadania-kalendarz/:kod_rodziny', async (req, res) => {
       `SELECT
          lo.id_zadania,
          lo.nazwa_zadania,
-         TO_CHAR(lo.data_zadania, 'YYYY-MM-DD') AS data_zadania,
-         lo.czy_w_kalendarzu,
+         lo.czas_powtarzania,
          lo.id_uzytkownika,
          lo.czy_wykonane,
          l.login
        FROM lista_obowiazkow lo
        JOIN uzytkownicy u ON lo.id_uzytkownika = u.id_uzytkownika
        JOIN logowanie l ON u.login = l.login
-       WHERE l.kod_rodziny = $1 AND lo.czy_w_kalendarzu = true
-       ORDER BY lo.data_zadania ASC`,
+       WHERE l.kod_rodziny = $1
+       ORDER BY lo.id_zadania DESC`,
       [String(kod_rodziny)]
     );
     res.json(result.rows);
@@ -231,17 +233,8 @@ app.get('/api/zadania-kalendarz/:kod_rodziny', async (req, res) => {
 
 app.get('/api/statystyki/:kod_rodziny', async (req, res) => {
   const { kod_rodziny } = req.params;
-  const { start, end } = req.query;
 
   try {
-    const queryParams = [String(kod_rodziny)];
-    let dateCondition = '';
-
-    if (start && end) {
-      queryParams.push(start, end);
-      dateCondition = 'AND lo.data_zadania >= $2 AND lo.data_zadania <= $3';
-    }
-
     const result = await pool.query(
       `SELECT
          COALESCE(u.id_uzytkownika, 0) AS id_uzytkownika,
@@ -254,11 +247,10 @@ app.get('/api/statystyki/:kod_rodziny', async (req, res) => {
        LEFT JOIN lista_obowiazkow lo
          ON u.id_uzytkownika IS NOT NULL
          AND lo.id_uzytkownika = u.id_uzytkownika
-         ${dateCondition}
        WHERE l.kod_rodziny = $1
        GROUP BY u.id_uzytkownika, l.login
        ORDER BY l.login ASC`,
-      queryParams
+      [String(kod_rodziny)]
     );
 
     const lacznieWykonane = result.rows.reduce(
@@ -305,13 +297,12 @@ app.get('/api/zadania/:id_uzytkownika', async (req, res) => {
       `SELECT
          id_zadania,
          nazwa_zadania,
-         TO_CHAR(data_zadania, 'YYYY-MM-DD') AS data_zadania,
-         czy_w_kalendarzu,
+         czas_powtarzania,
          id_uzytkownika,
          czy_wykonane
        FROM lista_obowiazkow
        WHERE id_uzytkownika = $1
-       ORDER BY data_zadania ASC`,
+       ORDER BY id_zadania DESC`,
       [id_uzytkownika]
     );
     res.json(result.rows);
@@ -322,32 +313,47 @@ app.get('/api/zadania/:id_uzytkownika', async (req, res) => {
 });
 
 app.post('/api/zadania', async (req, res) => {
-  const { nazwa_zadania, data_zadania, czy_w_kalendarzu, id_uzytkownika, login } = req.body;
+  const { nazwa_zadania, czas_powtarzania, id_uzytkownika, login, loginy } = req.body;
 
-  if (!nazwa_zadania || (!id_uzytkownika && !login)) {
+  const listaLoginow = Array.isArray(loginy) && loginy.length > 0
+    ? loginy
+    : (login ? [login] : []);
+
+  if (!nazwa_zadania || (listaLoginow.length === 0 && !id_uzytkownika)) {
     return res.status(400).json({ error: 'Nazwa zadania i użytkownik są wymagane!' });
   }
 
-  const dataSql = normalizujDateDoSql(data_zadania);
+  const powtorzenie = String(czas_powtarzania || 'Jednorazowe').slice(0, 50);
 
   try {
-    const docelowyId = login
-      ? await pobierzLubUtworzIdUzytkownika(login)
-      : id_uzytkownika;
+    const dodaneZadania = [];
 
-    const result = await pool.query(
-      `INSERT INTO lista_obowiazkow (nazwa_zadania, data_zadania, czy_w_kalendarzu, id_uzytkownika, czy_wykonane)
-       VALUES ($1, $2, $3, $4, false)
-       RETURNING
-         id_zadania,
-         nazwa_zadania,
-         TO_CHAR(data_zadania, 'YYYY-MM-DD') AS data_zadania,
-         czy_w_kalendarzu,
-         id_uzytkownika,
-         czy_wykonane`,
-      [nazwa_zadania, dataSql, czy_w_kalendarzu || false, docelowyId]
-    );
-    res.json({ message: 'Dodano zadanie pomyślnie!', zadanie: result.rows[0] });
+    if (listaLoginow.length > 0) {
+      for (const pojedynczyLogin of listaLoginow) {
+        const docelowyId = await pobierzLubUtworzIdUzytkownika(pojedynczyLogin);
+        const result = await pool.query(
+          `INSERT INTO lista_obowiazkow (nazwa_zadania, czas_powtarzania, id_uzytkownika, czy_wykonane)
+           VALUES ($1, $2, $3, false)
+           RETURNING id_zadania, nazwa_zadania, czas_powtarzania, id_uzytkownika, czy_wykonane`,
+          [nazwa_zadania, powtorzenie, docelowyId]
+        );
+        dodaneZadania.push(result.rows[0]);
+      }
+    } else {
+      const result = await pool.query(
+        `INSERT INTO lista_obowiazkow (nazwa_zadania, czas_powtarzania, id_uzytkownika, czy_wykonane)
+         VALUES ($1, $2, $3, false)
+         RETURNING id_zadania, nazwa_zadania, czas_powtarzania, id_uzytkownika, czy_wykonane`,
+        [nazwa_zadania, powtorzenie, id_uzytkownika]
+      );
+      dodaneZadania.push(result.rows[0]);
+    }
+
+    res.json({
+      message: 'Dodano zadanie pomyślnie!',
+      zadanie: dodaneZadania[0],
+      zadania: dodaneZadania,
+    });
   } catch (err) {
     console.error('Błąd dodawania zadania:', err.message);
     res.status(500).json({ error: 'Błąd serwera podczas dodawania zadania' });
