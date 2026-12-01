@@ -7,7 +7,8 @@ import { StyleSheet,
   Platform, 
   FlatList,
   Button,
-  Modal } from 'react-native';
+  Modal,
+  ScrollView } from 'react-native';
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -32,7 +33,10 @@ export default function ZadaniaWspolne({ navigation, route }) {
   // Stan rozwijania szczegółów zadania
   const [rozwinieteId, setRozwinieteId] = useState(null);
 
-  // Pola formularza dodawania zadania wspólnego
+  // Stan do obsługi edycji zadania
+  const [edytowaneId, setEdytowaneId] = useState(null);
+
+  // Pola formularza dodawania/edycji zadania wspólnego
   const [text, setText] = useState('');
   const [dataZadania, setDataZadania] = useState(''); // data początkowa (DD.MM.RRRR)
   const [typPowtarzania, setTypPowtarzania] = useState('jednorazowe'); // 'jednorazowe', 'codziennie', 'co_ile_dni', 'dni_tygodnia'
@@ -62,6 +66,9 @@ export default function ZadaniaWspolne({ navigation, route }) {
       szybkiZapis(nowaLista);
       return nowaLista;
     });
+    if (rozwinieteId === id) {
+      setRozwinieteId(null);
+    }
   };
 
   const przelaczWykonane = (id, nowyStan) => {
@@ -77,7 +84,42 @@ export default function ZadaniaWspolne({ navigation, route }) {
     });
   };
 
-  const dodajZadanie = () => {
+  // Otwieranie modala w trybie dodawania
+  const otworzDodawanie = () => {
+    setEdytowaneId(null);
+    setText('');
+    setDataZadania('');
+    setTypPowtarzania('jednorazowe');
+    setInterwalDni('');
+    setWybraneDniTygodnia({
+      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false
+    });
+    setOpenAdd(true);
+  };
+
+  // Otwieranie modala w trybie edycji
+  const otworzEdycje = (item) => {
+    setEdytowaneId(item.id);
+    setText(item.text);
+    setDataZadania(item.data && item.data !== 'Brak' ? item.data : '');
+    setTypPowtarzania(item.typPowtarzania || 'jednorazowe');
+    setInterwalDni(item.interwalDni || '');
+    
+    const noweDni = {
+      Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false
+    };
+    if (item.dniTygodnia && Array.isArray(item.dniTygodnia)) {
+      item.dniTygodnia.forEach(dzien => {
+        if (noweDni.hasOwnProperty(dzien)) {
+          noweDni[dzien] = true;
+        }
+      });
+    }
+    setWybraneDniTygodnia(noweDni);
+    setOpenAdd(true);
+  };
+
+  const dodajLubEdytujZadanie = () => {
     if (text.trim() === '') return;
 
     let finalnaData = dataZadania.trim();
@@ -89,25 +131,46 @@ export default function ZadaniaWspolne({ navigation, route }) {
       finalnaData = `${dzien}.${miesiac}.${rok}`;
     }
 
-    // Zbierz zaznaczone dni tygodnia do tablicy tekstowej
     const aktywneDni = Object.keys(wybraneDniTygodnia).filter(dzien => wybraneDniTygodnia[dzien]);
 
-    const noweZadanie = {
-      text: text.trim(),
-      id: Math.random().toString(),
-      data: finalnaData,
-      czyWKalendarzu: true,
-      wykonane: false,
-      typPowtarzania: typPowtarzania,
-      interwalDni: interwalDni.trim(),
-      dniTygodnia: aktywneDni,
-    };
+    if (edytowaneId !== null) {
+      // Edycja istniejącego zadania
+      setZadania((poprzednie) => {
+        const nowaLista = poprzednie.map(zadanie => {
+          if (zadanie.id === edytowaneId) {
+            return {
+              ...zadanie,
+              text: text.trim(),
+              data: finalnaData,
+              typPowtarzania: typPowtarzania,
+              interwalDni: interwalDni.trim(),
+              dniTygodnia: aktywneDni,
+            };
+          }
+          return zadanie;
+        });
+        szybkiZapis(nowaLista);
+        return nowaLista;
+      });
+    } else {
+      // Dodawanie nowego zadania
+      const noweZadanie = {
+        text: text.trim(),
+        id: Math.random().toString(),
+        data: finalnaData,
+        czyWKalendarzu: true,
+        wykonane: false,
+        typPowtarzania: typPowtarzania,
+        interwalDni: interwalDni.trim(),
+        dniTygodnia: aktywneDni,
+      };
 
-    setZadania((poprzednie) => {
-      const nowaLista = [noweZadanie, ...poprzednie];
-      szybkiZapis(nowaLista);
-      return nowaLista;
-    });
+      setZadania((poprzednie) => {
+        const nowaLista = [noweZadanie, ...poprzednie];
+        szybkiZapis(nowaLista);
+        return nowaLista;
+      });
+    }
 
     // Reset formularza i zamknięcie modalu
     setText('');
@@ -117,6 +180,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
     setWybraneDniTygodnia({
       Poniedziałek: false, Wtorek: false, Środa: false, Czwartek: false, Piątek: false, Sobota: false, Niedziela: false
     });
+    setEdytowaneId(null);
     setOpenAdd(false);
   };
 
@@ -127,9 +191,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
         if (zapisaneZadania !== null) {
           setZadania(JSON.parse(zapisaneZadania));
         } else {
-          const domyslne = [
-            { text: 'Wspólne zakupy rodzinne', id: '1', data: '30.11.2026', czyWKalendarzu: true, wykonane: false, typPowtarzania: 'jednorazowe', interwalDni: '', dniTygodnia: [] }
-          ];
+          const domyslne = [];
           setZadania(domyslne);
           await AsyncStorage.setItem(storage_zadania, JSON.stringify(domyslne));
         }
@@ -187,7 +249,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
         <View style={{width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 10}}>
           <Text style={styles.subtittle}>Lista zadań rodziny</Text>
-          <TouchableOpacity onPress={() => setOpenAdd(true)} style={styles.plusButton}>
+          <TouchableOpacity onPress={otworzDodawanie} style={styles.plusButton}>
             <Text style={styles.plusButtonText}>Dodaj zadanie</Text>
           </TouchableOpacity>
         </View>  
@@ -200,13 +262,11 @@ export default function ZadaniaWspolne({ navigation, route }) {
           renderItem={({ item }) => {
             const isRozwiniete = rozwinieteId === item.id;
             
-            // Formatowanie wyświetlania typu powtarzania
             let tekstTypu = 'Jednorazowe';
             if (item.typPowtarzania === 'codziennie') tekstTypu = 'Codziennie';
             else if (item.typPowtarzania === 'co_ile_dni') tekstTypu = 'Co określoną liczbę dni';
             else if (item.typPowtarzania === 'dni_tygodnia') tekstTypu = 'Konkretne dni tygodnia';
 
-            // Formatowanie szczegółów powtarzania w nowej linijce
             let tekstSzczegolow = '';
             if (item.typPowtarzania === 'co_ile_dni' && item.interwalDni) {
               tekstSzczegolow = `Co ile dni: ${item.interwalDni}`;
@@ -216,14 +276,14 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
             return (
               <View style={styles.zadanieItemContainer}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', width: '100%', paddingHorizontal: 10 }}>
                   <Checkbox
                     style={styles.checkboxStyle}
                     value={item.wykonane}
                     onValueChange={(val) => przelaczWykonane(item.id, val)}
-                    color={item.wykonane ? '#4e1f08de' : 'black'}
+                    color={item.wykonane ? '#4e1f08de' : undefined}
                   />
-                  <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)}>
+                  <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)} style={{flex: 1}}>
                     <Text style={[styles.itemList, item.wykonane && { textDecorationLine: 'line-through', color: '#777' }]}>
                       {item.text}
                     </Text>
@@ -238,9 +298,14 @@ export default function ZadaniaWspolne({ navigation, route }) {
                     {tekstSzczegolow !== '' && (
                       <Text style={{ fontSize: 16, fontFamily: 'common font' }}>{tekstSzczegolow}</Text>
                     )}
-                    <TouchableOpacity onPress={() => usunZadanie(item.id)} style={{ marginTop: 5 }}>
-                      <Text style={{ fontSize: 16, fontFamily: 'common font', color: '#b13333b4', fontWeight: 'bold' }}>Usuń zadanie</Text>
-                    </TouchableOpacity>
+                    <View style={styles.szczegolyPrzyciskiRow}>
+                      <TouchableOpacity onPress={() => otworzEdycje(item)}>
+                        <Text style={[styles.przyciskTekst, { color: '#1f3db8b4' }]}>Edytuj</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => usunZadanie(item.id)}>
+                        <Text style={[styles.przyciskTekst, { color: '#b13333b4' }]}>Usuń</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 )}
               </View>
@@ -248,15 +313,17 @@ export default function ZadaniaWspolne({ navigation, route }) {
           }}
         />
 
-        {/* MODAL DO DODAWANIA ZADANIA WSPÓLNEGO */}
+        {/* MODAL DO DODAWANIA I EDYCJI ZADANIA WSPÓLNEGO */}
         <Modal
           transparent={true}
           visible={openAdd}
           onRequestClose={() => setOpenAdd(false)}
         >
-          <View style={styles.modalOverlay}>
+          <ScrollView contentContainerStyle={styles.modalOverlay}>
             <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>Nowe zadanie wspólne</Text>
+              <Text style={styles.modalTitle}>
+                {edytowaneId !== null ? 'Edytuj zadanie wspólne' : 'Nowe zadanie wspólne'}
+              </Text>
               
               <TextInput
                 style={styles.inputText}
@@ -332,10 +399,14 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
               <View style={styles.modalButtonsRow}>
                 <Button onPress={() => setOpenAdd(false)} title='Anuluj' color='#6b3727' />
-                <Button onPress={dodajZadanie} title='Dodaj' color='#3a0e00bb' />
+                <Button 
+                  onPress={dodajLubEdytujZadanie} 
+                  title={edytowaneId !== null ? 'Zapisz' : 'Dodaj'} 
+                  color='#3a0e00bb' 
+                />
               </View>
             </View>
-          </View>
+          </ScrollView>
         </Modal>
 
       </View>
@@ -455,10 +526,11 @@ const styles = StyleSheet.create({
     borderBottomColor: '#d3bca8',
   },
   modalOverlay: {
-    flex: 1,
+    flexGrow: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingVertical: 20,
   },
   modalContent: {
     width: '85%',
@@ -486,9 +558,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#d9d9d9',
     borderWidth: 2,
     borderColor: 'black',
-    marginLeft: 30,
-    padding: 5,
+    padding: 8,
     marginTop: 4,
+    width: '94%',
+    alignSelf: 'center',
+  },
+  szczegolyPrzyciskiRow: {
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    marginTop: 8,
+    paddingHorizontal: 4,
+  },
+  przyciskTekst: {
+    fontSize: 16, 
+    fontFamily: 'common font', 
+    fontWeight: 'bold',
+    margin: 2,
   },
   subtittle: {
     fontSize: 25,
