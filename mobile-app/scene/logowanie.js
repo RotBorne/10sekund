@@ -1,14 +1,14 @@
 import { StatusBar } from 'expo-status-bar';
-import React, {useState} from 'react';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, TextInput, Platform, ScrollView } from 'react-native';
+import React, { useState } from 'react';
+import { StyleSheet, Text, View, TouchableOpacity, TextInput, Platform, ScrollView } from 'react-native';
 import { useFonts } from 'expo-font';
 import { setSessionUser } from './session';
 
-const API_URL = Platform.OS === 'web' 
-  ? 'http://localhost:5000/api/logowanie' 
+const API_URL = Platform.OS === 'web'
+  ? 'http://localhost:5000/api/logowanie'
   : 'http://10.0.2.2:5000/api/logowanie';
 
-export default function Logowanie({navigation}) {
+export default function Logowanie({ navigation }) {
   const [login, setLogin] = useState('');
   const [haslo, setHaslo] = useState('');
   const [komunikat, setKomunikat] = useState('');
@@ -32,14 +32,11 @@ export default function Logowanie({navigation}) {
       const data = await response.json();
 
       if (!response.ok) {
-        // Serwer zwrócił błąd (np. status 400 lub 404)
         setKomunikat(data.error || 'Nieprawidłowy login lub hasło!');
       } else {
-        // Logowanie udane!
         setKomunikat('');
         setSessionUser(data.user);
 
-        // Jeśli użytkownik należy już do rodziny, kierujemy go bezpośrednio do Profilu
         if (data.user?.kod_rodziny) {
           navigation.navigate('Profil', { user: data.user });
         } else {
@@ -60,115 +57,177 @@ export default function Logowanie({navigation}) {
     return <Text>błąd przy ładowaniu czcionki</Text>;
   }
 
-  return ( 
-    <ScrollView>   
+  return (
     <View style={styles.container}>
-      <View style={styles.header}>
-      <Text style={styles.whiteHeaderText}>Co Kto?</Text>
+      <View style={styles.topHeader}>
+        <Text style={styles.brandLogo}>Co Kto?</Text>
       </View>
-    <View style={styles.body}>
-      <Text style={styles.blackHeaderText}>Logowanie</Text>
-      <Text style={styles.normalText}> Login: </Text>
-      <TextInput style={styles.inputText} placeholder="wpisz login" value={login} onChangeText={(val) => setLogin(val)} />
-      <Text style={styles.normalText}>Hasło: </Text>
-      <TextInput style={styles.inputText} placeholder="wpisz hasło" secureTextEntry={true} value={haslo} onChangeText={(val) => setHaslo(val)} />
 
-      <TouchableOpacity onPress={handleLogin}>
-        <Text style={styles.button2}> Zaloguj się </Text>
-      </TouchableOpacity>
+      <ScrollView style={styles.bodyScroll} contentContainerStyle={styles.body}>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Logowanie</Text>
 
-      {komunikat !== '' && (
-        <Text style={styles.error}>{komunikat}</Text>
-      )}
+          <Text style={styles.label}>Login:</Text>
+          <TextInput
+            style={styles.inputText}
+            placeholder="Wpisz login"
+            placeholderTextColor="#9ca3af"
+            value={login}
+            onChangeText={(val) => setLogin(val)}
+            autoCapitalize="none"
+          />
 
-      <Text style={styles.normalText}> Nie masz konta? </Text>
-      <TouchableOpacity onPress={() => navigation.navigate('Rejestracja')}>
-        <Text style={styles.button2}> Zarejestruj się </Text>
-      </TouchableOpacity>
+          <Text style={styles.label}>Hasło:</Text>
+          <TextInput
+            style={styles.inputText}
+            placeholder="Wpisz hasło"
+            placeholderTextColor="#9ca3af"
+            secureTextEntry={true}
+            value={haslo}
+            onChangeText={(val) => setHaslo(val)}
+          />
+
+          {komunikat !== '' && <Text style={styles.error}>{komunikat}</Text>}
+
+          <TouchableOpacity style={styles.primaryBtn} onPress={handleLogin}>
+            <Text style={styles.primaryBtnText}>Zaloguj się</Text>
+          </TouchableOpacity>
+
+          <View style={styles.dividerRow}>
+            <Text style={styles.subText}>Nie masz konta?</Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            onPress={() => navigation.navigate('Rejestracja')}
+          >
+            <Text style={styles.secondaryBtnText}>Zarejestruj się</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+
       <StatusBar style="auto" />
     </View>
-    </View>
-    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
-    minHeight: 800,
+    backgroundColor: '#89a8e6',
   },
-  conteiner2:{
-    flex: 1,
-    flexDirection: 'row',
-  },
-  header:{
+  topHeader: {
     width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center', 
-    paddingTop: 30,
-  },
-  normalText:{    
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'left',
-    marginTop: 20,
-  },
-  body:{
-    flex: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-  },
-  whiteHeaderText:{
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  blackHeaderText:{
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  button2:{
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    width: '60%',
-    backgroundColor: '#3a0e00bb',
+    backgroundColor: '#ffffff',
+    paddingTop: 38,
+    paddingBottom: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    margin: 30,
-    shadowColor: 'black',
-    shadowOffset: {width: 2, height: 2},
-    shadowOpacity: 0.25,
-    shadowRadius: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 4,
   },
-  inputText:{
-    borderWidth: 2,
-    borderColor: '#313131',
-    fontSize: 30,
-    color: 'black',
+  brandLogo: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#4b72d6',
+    fontFamily: 'common font',
+  },
+  bodyScroll: {
+    flex: 1,
+    backgroundColor: '#89a8e6',
+  },
+  body: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 30,
+    paddingHorizontal: 16,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 440,
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    padding: 26,
+    shadowColor: '#1e3a8a',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
+    elevation: 6,
+  },
+  cardTitle: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#111827',
     fontFamily: 'common font',
     textAlign: 'center',
-    padding: 5,
-    margin:5,
+    marginBottom: 18,
+  },
+  label: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#374151',
+    fontFamily: 'common font',
+    marginTop: 10,
+    marginBottom: 5,
+  },
+  inputText: {
+    borderWidth: 1.5,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    fontSize: 17,
+    color: '#111827',
+    fontFamily: 'common font',
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+  },
+  primaryBtn: {
+    backgroundColor: '#4b72d6',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 22,
+  },
+  primaryBtnText: {
+    color: '#ffffff',
+    fontSize: 17,
+    fontWeight: '800',
+    fontFamily: 'common font',
+  },
+  dividerRow: {
+    alignItems: 'center',
+    marginTop: 20,
+    marginBottom: 10,
+  },
+  subText: {
+    fontSize: 14,
+    color: '#6b7280',
+    fontFamily: 'common font',
+  },
+  secondaryBtn: {
+    backgroundColor: '#f1f5fd',
+    borderWidth: 1.5,
+    borderColor: '#4b72d6',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    color: '#4b72d6',
+    fontSize: 16,
+    fontWeight: '700',
+    fontFamily: 'common font',
   },
   error: {
-    fontSize: 25,
-    color: 'red',
+    fontSize: 14,
+    color: '#ef4444',
     fontFamily: 'common font',
     textAlign: 'center',
-    marginTop: 10,
+    marginTop: 12,
+    fontWeight: '600',
   },
 });

@@ -253,14 +253,58 @@ app.post('/api/zadania', async (req, res) => {
   }
 });
 
-//zmiana statusu lub widoczności zadania w kalendarzu
+// Helper: weryfikacja uprawnień administratora rodziny
+const czyJestAdminem = async (idUzytkownika) => {
+  if (!idUzytkownika) return false;
+  const res = await pool.query(
+    'SELECT typ_mieszkanca FROM uzytkownicy WHERE id_uzytkownika = $1',
+    [idUzytkownika]
+  );
+  return res.rows.length > 0 && res.rows[0].typ_mieszkanca === 'admin';
+};
+
+//zmiana statusu, nazwy lub widoczności zadania w kalendarzu
 app.patch('/api/zadania/:id_zadania', async (req, res) => {
   const { id_zadania } = req.params;
-  const { czy_wykonane, czy_w_kalendarzu } = req.body;
+  const { czy_wykonane, czy_w_kalendarzu, nazwa_zadania, id_uzytkownika_akcja } = req.body;
 
   try {
-    const checkTask = await pool.query('SELECT czas_powtarzania FROM lista_obowiazkow WHERE id_zadania = $1', [id_zadania]);
-    const isRotacyjne = checkTask.rows.length > 0 && checkTask.rows[0].czas_powtarzania === 'rotacyjne';
+    const checkTask = await pool.query(
+      'SELECT czas_powtarzania, id_uzytkownika, nazwa_zadania FROM lista_obowiazkow WHERE id_zadania = $1',
+      [id_zadania]
+    );
+    if (checkTask.rows.length === 0) {
+      return res.status(404).json({ error: 'Nie znaleziono zadania!' });
+    }
+
+    const zadanie = checkTask.rows[0];
+    const isRotacyjne = zadanie.czas_powtarzania === 'rotacyjne';
+
+    // Blokada zmiany statusu wykonania zadania innego użytkownika
+    if (
+      czy_wykonane !== undefined &&
+      id_uzytkownika_akcja !== undefined &&
+      Number(id_uzytkownika_akcja) !== Number(zadanie.id_uzytkownika)
+    ) {
+      return res.status(403).json({ error: 'Nie możesz zmieniać statusu zadania innego użytkownika!' });
+    }
+
+    // Weryfikacja uprawnień przy zmianie nazwy zadania
+    let nowaNazwa = null;
+    if (nazwa_zadania !== undefined && String(nazwa_zadania).trim() !== '') {
+      if (isRotacyjne) {
+        const isAdmin = await czyJestAdminem(id_uzytkownika_akcja);
+        if (!isAdmin) {
+          return res.status(403).json({ error: 'Tylko administrator może edytować zadanie rotacyjne!' });
+        }
+        nowaNazwa = String(nazwa_zadania).trim().toUpperCase();
+      } else {
+        if (id_uzytkownika_akcja !== undefined && Number(id_uzytkownika_akcja) !== Number(zadanie.id_uzytkownika)) {
+          return res.status(403).json({ error: 'Tylko właściciel może edytować własne zadanie!' });
+        }
+        nowaNazwa = String(nazwa_zadania).trim();
+      }
+    }
 
     // Jeśli zadanie jest rotacyjne, nie można go ukryć ze wspólnego kalendarza
     const finalCzyWKalendarzu = isRotacyjne ? true : (czy_w_kalendarzu !== undefined ? czy_w_kalendarzu : null);
@@ -268,40 +312,82 @@ app.patch('/api/zadania/:id_zadania', async (req, res) => {
     await pool.query(
       `UPDATE lista_obowiazkow 
        SET czy_wykonane = COALESCE($1, czy_wykonane),
-           czy_w_kalendarzu = COALESCE($2, czy_w_kalendarzu)
-       WHERE id_zadania = $3`,
+           czy_w_kalendarzu = COALESCE($2, czy_w_kalendarzu),
+           nazwa_zadania = COALESCE($3, nazwa_zadania)
+       WHERE id_zadania = $4`,
       [
         czy_wykonane !== undefined ? czy_wykonane : null,
         finalCzyWKalendarzu,
+        nowaNazwa,
         id_zadania,
       ]
     );
-    res.json({ message: 'Zaktualizowano zadanie!' });
+    res.json({ message: 'Zaktualizowano zadanie!', nazwa_zadania: nowaNazwa || zadanie.nazwa_zadania });
   } catch (err) {
     console.error('Błąd aktualizacji zadania:', err.message);
     res.status(500).json({ error: 'Błąd serwera podczas aktualizacji zadania' });
   }
 });
 
-//usuwanie zadania (zarówno DELETE jak i POST jako fallback)
+//usuwanie zadania (zarówno DELETE jak i POST jako fallback) — usuwa również w przeszłość i ze statystyk
 const usunZadanieHandler = async (req, res) => {
   const { id_zadania } = req.params;
+  const idUzytkownikaAkcja = req.body?.id_uzytkownika_akcja || req.query?.id_uzytkownika_akcja;
 
   try {
-    // Obowiązków rotacyjnych nie da się usunąć ze wspólnego kalendarza
-    const checkTask = await pool.query('SELECT czas_powtarzania FROM lista_obowiazkow WHERE id_zadania = $1', [id_zadania]);
-    if (checkTask.rows.length > 0 && checkTask.rows[0].czas_powtarzania === 'rotacyjne') {
-      return res.status(400).json({ error: 'Obowiązków rotacyjnych nie można usunąć ze wspólnego kalendarza!' });
-    }
-
-    // Usunięcie powiązanych wpisów z tabeli czas_wykonania jeśli istnieją
-    await pool.query('DELETE FROM czas_wykonania WHERE id_zadania = $1', [id_zadania]).catch(() => {});
-
-    const result = await pool.query('DELETE FROM lista_obowiazkow WHERE id_zadania = $1', [id_zadania]);
-
-    if (result.rowCount === 0) {
+    const checkTask = await pool.query(
+      `SELECT l.czas_powtarzania, l.id_uzytkownika, l.nazwa_zadania, u.id_rodziny
+       FROM lista_obowiazkow l
+       JOIN uzytkownicy u ON l.id_uzytkownika = u.id_uzytkownika
+       WHERE l.id_zadania = $1`,
+      [id_zadania]
+    );
+    if (checkTask.rows.length === 0) {
       return res.status(404).json({ error: 'Nie znaleziono takiego zadania w bazie!' });
     }
+
+    const zadanie = checkTask.rows[0];
+    if (zadanie.czas_powtarzania === 'rotacyjne') {
+      const isAdmin = await czyJestAdminem(idUzytkownikaAkcja);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Tylko administrator może usunąć zadanie rotacyjne!' });
+      }
+      // Usuwamy całą serię zadania rotacyjnego (przeszłość, teraźniejszość, przyszłość i statystyki)
+      await pool.query(
+        `DELETE FROM czas_wykonania
+         WHERE id_zadania IN (
+           SELECT l2.id_zadania FROM lista_obowiazkow l2
+           JOIN uzytkownicy u2 ON l2.id_uzytkownika = u2.id_uzytkownika
+           WHERE UPPER(l2.nazwa_zadania) = UPPER($1)
+             AND l2.czas_powtarzania = 'rotacyjne'
+             AND u2.id_rodziny = $2
+         )`,
+        [zadanie.nazwa_zadania, zadanie.id_rodziny]
+      ).catch(() => {});
+
+      await pool.query(
+        `DELETE FROM lista_obowiazkow
+         WHERE UPPER(nazwa_zadania) = UPPER($1)
+           AND czas_powtarzania = 'rotacyjne'
+           AND id_uzytkownika IN (SELECT id_uzytkownika FROM uzytkownicy WHERE id_rodziny = $2)`,
+        [zadanie.nazwa_zadania, zadanie.id_rodziny]
+      );
+
+      await pool.query(
+        `DELETE FROM obowiazki WHERE UPPER(nazwa_obowiazku) = UPPER($1) AND id_rodziny = $2`,
+        [zadanie.nazwa_zadania, zadanie.id_rodziny]
+      );
+
+      return res.json({ message: 'Usunięto zadanie rotacyjne z kalendarza i statystyk!', id_zadania });
+    }
+
+    // Zadanie indywidualne: może usunąć tylko właściciel
+    if (idUzytkownikaAkcja && Number(idUzytkownikaAkcja) !== Number(zadanie.id_uzytkownika)) {
+      return res.status(403).json({ error: 'Tylko właściciel może usunąć własne zadanie!' });
+    }
+
+    await pool.query('DELETE FROM czas_wykonania WHERE id_zadania = $1', [id_zadania]).catch(() => {});
+    await pool.query('DELETE FROM lista_obowiazkow WHERE id_zadania = $1', [id_zadania]);
 
     res.json({ message: 'Zadanie zostało usunięte!', id_zadania });
   } catch (err) {
@@ -413,12 +499,138 @@ app.get('/api/rodzina-info/:id_rodziny', async (req, res) => {
   }
 });
 
-// Pobieranie listy zdefiniowanych obowiązków rodziny
+// Helpery dat dla obowiązków rotacyjnych
+const formatujDateISO = (d) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const formatujDatePL = (d) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${day}.${m}.${y}`;
+};
+
+const parsujDateWejsciowa = (str) => {
+  if (!str || !String(str).trim()) return null;
+  const wpisana = String(str).trim();
+  const sep = wpisana.includes('.') ? '.' : '-';
+  const parts = wpisana.split(sep);
+  if (parts.length !== 3) return null;
+  let d = null;
+  if (parts[0].length <= 2 && parts[2].length === 4) {
+    d = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
+  } else if (parts[0].length === 4) {
+    d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+  }
+  if (!d || isNaN(d.getTime())) return null;
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+const pobierzPoczatekNastepnegoTygodnia = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  const dzienTyg = d.getDay(); // 0=Nd, 1=Pn, ..., 6=Sb
+  const dniDoPoniedzialku = dzienTyg === 0 ? 1 : 8 - dzienTyg;
+  d.setDate(d.getDate() + dniDoPoniedzialku);
+  return d;
+};
+
+const budujOpisPowtarzania = (typPowtarzania, dniTygodnia, liczba, jednostka) => {
+  const l = Math.max(1, parseInt(liczba, 10) || 1);
+  const jed = jednostka || 'dni';
+  if (typPowtarzania === 'dni_tygodnia') {
+    return dniTygodnia || 'TYDZIEŃ';
+  }
+  if (jed === 'dni') return l === 1 ? 'CODZIENNIE' : `CO ${l} DNI`;
+  if (jed === 'tygodnie') return l === 1 ? 'CO TYDZIEŃ' : `CO ${l} TYG.`;
+  return l === 1 ? 'CO MIESIĄC' : `CO ${l} MIES.`;
+};
+
+const generujDatyObowiazku = (typPowtarzania, dniTygodnia, liczba, jednostka, startDate) => {
+  const dates = [];
+  const l = Math.max(1, parseInt(liczba, 10) || 1);
+  const jed = jednostka || 'dni';
+  const dniMap = {
+    'ND': 0, 'NIEDZIELA': 0,
+    'PON': 1, 'PONIEDZIAŁEK': 1,
+    'WT': 2, 'WTOREK': 2,
+    'ŚR': 3, 'ŚRODA': 3,
+    'CZW': 4, 'CZWARTEK': 4,
+    'PT': 5, 'PIĄTEK': 5,
+    'SOB': 6, 'SOBOTA': 6,
+  };
+
+  if (typPowtarzania === 'dni_tygodnia') {
+    const wybraneDniStr = (dniTygodnia || '').toUpperCase();
+    const targetDays = [];
+    Object.keys(dniMap).forEach((d) => {
+      if (wybraneDniStr.includes(d) && !targetDays.includes(dniMap[d])) {
+        targetDays.push(dniMap[d]);
+      }
+    });
+
+    for (let i = 0; i < 56; i++) {
+      const d = new Date(startDate);
+      d.setDate(d.getDate() + i);
+      if (targetDays.includes(d.getDay())) {
+        dates.push(formatujDateISO(d));
+      }
+    }
+  } else if (jed === 'miesiace') {
+    for (let i = 0; i < 6 * l; i += l) {
+      const d = new Date(startDate);
+      d.setMonth(d.getMonth() + i);
+      dates.push(formatujDateISO(d));
+    }
+  } else {
+    const stepDays = jed === 'tygodnie' ? l * 7 : l;
+    for (let i = 0; i < 60; i += stepDays) {
+      const d = new Date(startDate);
+      d.setDate(d.getDate() + i);
+      dates.push(formatujDateISO(d));
+    }
+  }
+  return dates;
+};
+
+// Pobieranie listy zdefiniowanych obowiązków rodziny wraz z aktualnym wykonawcą
 app.get('/api/obowiazki/:id_rodziny', async (req, res) => {
   const { id_rodziny } = req.params;
   try {
     const result = await pool.query(
-      `SELECT * FROM obowiazki WHERE id_rodziny = $1 ORDER BY id_obowiazku ASC`,
+      `SELECT o.*,
+              (
+                SELECT u.id_uzytkownika
+                FROM lista_obowiazkow l
+                JOIN uzytkownicy u ON l.id_uzytkownika = u.id_uzytkownika
+                WHERE UPPER(l.nazwa_zadania) = UPPER(o.nazwa_obowiazku)
+                  AND l.czas_powtarzania = 'rotacyjne'
+                  AND u.id_rodziny = o.id_rodziny
+                  AND l.czy_wykonane = false
+                  AND l.data_zadania >= CURRENT_DATE
+                ORDER BY l.data_zadania ASC, l.id_zadania ASC
+                LIMIT 1
+              ) AS aktualny_wykonawca_id,
+              (
+                SELECT u.login
+                FROM lista_obowiazkow l
+                JOIN uzytkownicy u ON l.id_uzytkownika = u.id_uzytkownika
+                WHERE UPPER(l.nazwa_zadania) = UPPER(o.nazwa_obowiazku)
+                  AND l.czas_powtarzania = 'rotacyjne'
+                  AND u.id_rodziny = o.id_rodziny
+                  AND l.czy_wykonane = false
+                  AND l.data_zadania >= CURRENT_DATE
+                ORDER BY l.data_zadania ASC, l.id_zadania ASC
+                LIMIT 1
+              ) AS aktualny_wykonawca_login
+       FROM obowiazki o
+       WHERE o.id_rodziny = $1
+       ORDER BY o.id_obowiazku ASC`,
       [id_rodziny]
     );
     res.json(result.rows);
@@ -428,28 +640,59 @@ app.get('/api/obowiazki/:id_rodziny', async (req, res) => {
   }
 });
 
-// Tworzenie nowego obowiązku wraz z rotacyjnym przydziałem w kalendarzu
+// Tworzenie nowego obowiązku (wyłącznie administrator)
 app.post('/api/obowiazki', async (req, res) => {
-  const { id_rodziny, nazwa_obowiazku, typ_powtarzania, dni_tygodnia, liczba, jednostka, data_rozpoczecia, co_ile_dni, uczestnicy } = req.body;
-
-  if (!id_rodziny || !nazwa_obowiazku || !uczestnicy || uczestnicy.length === 0) {
-    return res.status(400).json({ error: 'Podaj nazwę obowiązku i wybierz co najmniej jedną osobę!' });
-  }
+  const {
+    id_rodziny,
+    nazwa_obowiazku,
+    typ_powtarzania,
+    dni_tygodnia,
+    liczba,
+    jednostka,
+    data_rozpoczecia,
+    co_ile_dni,
+    uczestnicy,
+    id_uzytkownika_akcja,
+  } = req.body;
 
   try {
+    const isAdmin = await czyJestAdminem(id_uzytkownika_akcja);
+    if (!isAdmin) {
+      return res.status(403).json({ error: 'Tylko administrator może dodawać zadania rotacyjne!' });
+    }
+
+    const listaUczestnikow = [
+      ...new Set(
+        (Array.isArray(uczestnicy) ? uczestnicy : [])
+          .map((id) => parseInt(id, 10))
+          .filter((id) => !isNaN(id))
+      ),
+    ];
+
+    if (!id_rodziny || !nazwa_obowiazku || listaUczestnikow.length === 0) {
+      return res.status(400).json({ error: 'Podaj nazwę obowiązku i wybierz co najmniej jedną osobę!' });
+    }
+
+    const typPowt = typ_powtarzania || 'dni_tygodnia';
     const l = Math.max(1, parseInt(liczba || co_ile_dni, 10) || 1);
-    const jed = jednostka || 'dni'; // 'dni' | 'tygodnie' | 'miesiace'
-    let opisPowtarzania = '';
-    if (typ_powtarzania === 'dni_tygodnia') {
-      opisPowtarzania = dni_tygodnia || 'TYDZIEŃ';
-    } else {
-      if (jed === 'dni') {
-        opisPowtarzania = l === 1 ? 'CODZIENNIE' : `CO ${l} DNI`;
-      } else if (jed === 'tygodnie') {
-        opisPowtarzania = l === 1 ? 'CO TYDZIEŃ' : `CO ${l} TYG.`;
-      } else {
-        opisPowtarzania = l === 1 ? 'CO MIESIĄC' : `CO ${l} MIES.`;
+    const jed = jednostka || 'dni';
+    const opisPowtarzania = budujOpisPowtarzania(typPowt, dni_tygodnia, l, jed);
+
+    const dzisiaj = new Date();
+    dzisiaj.setHours(0, 0, 0, 0);
+    const jutro = new Date(dzisiaj);
+    jutro.setDate(jutro.getDate() + 1);
+
+    let startDate = dzisiaj;
+    if (typPowt === 'co_ile_dni') {
+      const parsed = parsujDateWejsciowa(data_rozpoczecia);
+      startDate = parsed || jutro;
+      if (startDate < dzisiaj) {
+        return res.status(400).json({ error: `Wybierz datę po ${formatujDatePL(dzisiaj)}` });
       }
+    } else if (data_rozpoczecia) {
+      const parsed = parsujDateWejsciowa(data_rozpoczecia);
+      if (parsed && parsed >= dzisiaj) startDate = parsed;
     }
 
     // 1. Zapisujemy wzorzec obowiązku
@@ -460,89 +703,18 @@ app.post('/api/obowiazki', async (req, res) => {
       [
         id_rodziny,
         nazwa_obowiazku.trim().toUpperCase(),
-        typ_powtarzania || 'dni_tygodnia',
+        typPowt,
         opisPowtarzania,
-        typ_powtarzania === 'co_ile_dni' ? l : null,
-        uczestnicy,
+        typPowt === 'co_ile_dni' ? l : null,
+        listaUczestnikow,
       ]
     );
 
-    // 2. Data początkowa
-    let startDate = new Date();
-    if (data_rozpoczecia && String(data_rozpoczecia).trim()) {
-      const wpisana = String(data_rozpoczecia).trim();
-      const sep = wpisana.includes('.') ? '.' : '-';
-      const parts = wpisana.split(sep);
-      if (parts.length === 3) {
-        if (parts[0].length <= 2 && parts[2].length === 4) {
-          startDate = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
-        } else if (parts[0].length === 4) {
-          startDate = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-        }
-      }
-    }
-    if (isNaN(startDate.getTime())) {
-      startDate = new Date();
-    }
-    startDate.setHours(0, 0, 0, 0);
+    // 2. Generowanie dat i rotacyjne przydzielanie
+    const dates = generujDatyObowiazku(typPowt, dni_tygodnia, l, jed, startDate);
 
-    const dates = [];
-    const dniMap = {
-      'ND': 0, 'NIEDZIELA': 0,
-      'PON': 1, 'PONIEDZIAŁEK': 1,
-      'WT': 2, 'WTOREK': 2,
-      'ŚR': 3, 'ŚRODA': 3,
-      'CZW': 4, 'CZWARTEK': 4,
-      'PT': 5, 'PIĄTEK': 5,
-      'SOB': 6, 'SOBOTA': 6,
-    };
-
-    if (typ_powtarzania === 'dni_tygodnia') {
-      const wybraneDniStr = (dni_tygodnia || '').toUpperCase();
-      const targetDays = [];
-      Object.keys(dniMap).forEach((d) => {
-        if (wybraneDniStr.includes(d) && !targetDays.includes(dniMap[d])) {
-          targetDays.push(dniMap[d]);
-        }
-      });
-
-      for (let i = 0; i < 56; i++) {
-        const d = new Date(startDate);
-        d.setDate(d.getDate() + i);
-        if (targetDays.includes(d.getDay())) {
-          const y = d.getFullYear();
-          const m = String(d.getMonth() + 1).padStart(2, '0');
-          const day = String(d.getDate()).padStart(2, '0');
-          dates.push(`${y}-${m}-${day}`);
-        }
-      }
-    } else {
-      // Co ile jednostek (dni, tygodnie, miesiące)
-      if (jed === 'miesiace') {
-        for (let i = 0; i < 6 * l; i += l) {
-          const d = new Date(startDate);
-          d.setMonth(d.getMonth() + i);
-          const y = d.getFullYear();
-          const m = String(d.getMonth() + 1).padStart(2, '0');
-          const day = String(d.getDate()).padStart(2, '0');
-          dates.push(`${y}-${m}-${day}`);
-        }
-      } else {
-        const stepDays = jed === 'tygodnie' ? l * 7 : l;
-        for (let i = 0; i < 60; i += stepDays) {
-          const d = new Date(startDate);
-          d.setDate(d.getDate() + i);
-          const y = d.getFullYear();
-          const m = String(d.getMonth() + 1).padStart(2, '0');
-          const day = String(d.getDate()).padStart(2, '0');
-          dates.push(`${y}-${m}-${day}`);
-        }
-      }
-    }
-
-    // 3. Rotacyjne tworzenie zadań w lista_obowiazkow
     for (let idx = 0; idx < dates.length; idx++) {
-      const assignedUserId = uczestnicy[idx % uczestnicy.length];
+      const assignedUserId = listaUczestnikow[idx % listaUczestnikow.length];
       await pool.query(
         `INSERT INTO lista_obowiazkow (nazwa_zadania, data_zadania, czy_w_kalendarzu, id_uzytkownika, czy_wykonane, czas_powtarzania)
          VALUES ($1, $2, true, $3, false, 'rotacyjne')`,
@@ -554,6 +726,136 @@ app.post('/api/obowiazki', async (req, res) => {
   } catch (err) {
     console.error('Błąd tworzenia obowiązku:', err.message);
     res.status(500).json({ error: 'Błąd serwera podczas tworzenia obowiązku: ' + err.message });
+  }
+});
+
+// Edycja obowiązku rotacyjnego (wyłącznie administrator) — aktualizuje harmonogram WYŁĄCZNIE W PRZYSZŁOŚĆ
+app.patch('/api/obowiazki/:id_obowiazku', async (req, res) => {
+  const { id_obowiazku } = req.params;
+  const {
+    nazwa_obowiazku,
+    typ_powtarzania,
+    dni_tygodnia,
+    liczba,
+    jednostka,
+    data_rozpoczecia,
+    uczestnicy,
+    id_uzytkownika_akcja,
+  } = req.body;
+
+  try {
+    const isAdmin = await czyJestAdminem(id_uzytkownika_akcja);
+    if (!isAdmin) {
+      return res.status(403).json({ error: 'Tylko administrator może edytować zadania rotacyjne!' });
+    }
+
+    const existingRes = await pool.query('SELECT * FROM obowiazki WHERE id_obowiazku = $1', [id_obowiazku]);
+    if (existingRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Nie znaleziono obowiązku!' });
+    }
+    const existing = existingRes.rows[0];
+
+    const listaUczestnikow = [
+      ...new Set(
+        (Array.isArray(uczestnicy) ? uczestnicy : existing.uczestnicy || [])
+          .map((id) => parseInt(id, 10))
+          .filter((id) => !isNaN(id))
+      ),
+    ];
+
+    if (!nazwa_obowiazku || listaUczestnikow.length === 0) {
+      return res.status(400).json({ error: 'Podaj nazwę zadania i wybierz co najmniej jedną osobę!' });
+    }
+
+    const typPowt = typ_powtarzania || existing.typ_powtarzania || 'dni_tygodnia';
+    const l = Math.max(1, parseInt(liczba || existing.co_ile_dni, 10) || 1);
+    const jed = jednostka || 'dni';
+    const nowaNazwa = nazwa_obowiazku.trim().toUpperCase();
+    const opisPowtarzania = budujOpisPowtarzania(typPowt, dni_tygodnia || existing.dni_tygodnia, l, jed);
+
+    const dzisiaj = new Date();
+    dzisiaj.setHours(0, 0, 0, 0);
+    const jutro = new Date(dzisiaj);
+    jutro.setDate(jutro.getDate() + 1);
+
+    let odKiedyDate = null;
+    if (typPowt === 'dni_tygodnia') {
+      // Zmiana w dniach tygodnia wchodzi w życie od następnego tygodnia
+      odKiedyDate = pobierzPoczatekNastepnegoTygodnia();
+    } else {
+      // Zmiana w trybie co X dni wchodzi w życie od podanej daty rozpoczęcia (domyślnie od jutra)
+      const parsed = parsujDateWejsciowa(data_rozpoczecia);
+      odKiedyDate = parsed || jutro;
+      if (odKiedyDate < dzisiaj) {
+        return res.status(400).json({ error: `Wybierz datę po ${formatujDatePL(dzisiaj)}` });
+      }
+    }
+
+    const odKiedyISO = formatujDateISO(odKiedyDate);
+
+    // 1. Usuwamy wyłącznie przyszłe wystąpienia (od daty granicznej włącznie); przeszłość i historia pozostają nienaruszone!
+    await pool.query(
+      `DELETE FROM czas_wykonania
+       WHERE id_zadania IN (
+         SELECT l2.id_zadania FROM lista_obowiazkow l2
+         JOIN uzytkownicy u2 ON l2.id_uzytkownika = u2.id_uzytkownika
+         WHERE UPPER(l2.nazwa_zadania) = UPPER($1)
+           AND l2.czas_powtarzania = 'rotacyjne'
+           AND l2.data_zadania >= $2
+           AND u2.id_rodziny = $3
+       )`,
+      [existing.nazwa_obowiazku, odKiedyISO, existing.id_rodziny]
+    ).catch(() => {});
+
+    await pool.query(
+      `DELETE FROM lista_obowiazkow
+       WHERE UPPER(nazwa_zadania) = UPPER($1)
+         AND czas_powtarzania = 'rotacyjne'
+         AND data_zadania >= $2
+         AND id_uzytkownika IN (SELECT id_uzytkownika FROM uzytkownicy WHERE id_rodziny = $3)`,
+      [existing.nazwa_obowiazku, odKiedyISO, existing.id_rodziny]
+    );
+
+    // 2. Aktualizujemy definicję obowiązku
+    const updatedObow = await pool.query(
+      `UPDATE obowiazki
+       SET nazwa_obowiazku = $1,
+           typ_powtarzania = $2,
+           dni_tygodnia = $3,
+           co_ile_dni = $4,
+           uczestnicy = $5
+       WHERE id_obowiazku = $6
+       RETURNING *`,
+      [
+        nowaNazwa,
+        typPowt,
+        opisPowtarzania,
+        typPowt === 'co_ile_dni' ? l : null,
+        listaUczestnikow,
+        id_obowiazku,
+      ]
+    );
+
+    // 3. Generujemy nowy harmonogram od daty wejścia zmian w życie
+    const dates = generujDatyObowiazku(typPowt, dni_tygodnia || existing.dni_tygodnia, l, jed, odKiedyDate);
+    for (let idx = 0; idx < dates.length; idx++) {
+      const assignedUserId = listaUczestnikow[idx % listaUczestnikow.length];
+      await pool.query(
+        `INSERT INTO lista_obowiazkow (nazwa_zadania, data_zadania, czy_w_kalendarzu, id_uzytkownika, czy_wykonane, czas_powtarzania)
+         VALUES ($1, $2, true, $3, false, 'rotacyjne')`,
+        [nowaNazwa, dates[idx], assignedUserId]
+      );
+    }
+
+    res.json({
+      message: 'Zaktualizowano obowiązek od ' + formatujDatePL(odKiedyDate),
+      obowiazek: updatedObow.rows[0],
+      odKiedy: odKiedyISO,
+      wygenerowanoZadan: dates.length,
+    });
+  } catch (err) {
+    console.error('Błąd edycji obowiązku:', err.message);
+    res.status(500).json({ error: 'Błąd serwera podczas edycji obowiązku: ' + err.message });
   }
 });
 
@@ -571,9 +873,9 @@ app.patch('/api/zadania/:id_zadania/przejmij', async (req, res) => {
   }
 
   try {
-    // Pobierz zadanie wraz z rodziną obecnego właściciela
+    // Pobierz zadanie wraz z rodziną obecnego właściciela i statusem wykonania
     const zadanieRes = await pool.query(
-      `SELECT l.id_zadania, l.czas_powtarzania, l.id_uzytkownika AS obecny_wlasciciel,
+      `SELECT l.id_zadania, l.czas_powtarzania, l.czy_wykonane, l.id_uzytkownika AS obecny_wlasciciel,
               u.id_rodziny AS rodzina_obecnego
        FROM lista_obowiazkow l
        JOIN uzytkownicy u ON l.id_uzytkownika = u.id_uzytkownika
@@ -590,6 +892,11 @@ app.patch('/api/zadania/:id_zadania/przejmij', async (req, res) => {
     // Blokada 1: tylko zadania rotacyjne można przejąć
     if (zadanie.czas_powtarzania !== 'rotacyjne') {
       return res.status(403).json({ error: 'Można przejąć tylko zadania rotacyjne!' });
+    }
+
+    // Blokada 1b: nie można przejąć zadania już oznaczonego jako wykonane
+    if (zadanie.czy_wykonane) {
+      return res.status(403).json({ error: 'Nie można przejąć zadania, które zostało już wykonane!' });
     }
 
     // Blokada 2: nowy użytkownik musi być z tej samej rodziny
@@ -630,12 +937,91 @@ app.patch('/api/zadania/:id_zadania/przejmij', async (req, res) => {
 
 app.delete('/api/obowiazki/:id_obowiazku', async (req, res) => {
   const { id_obowiazku } = req.params;
+  const idUzytkownikaAkcja = req.body?.id_uzytkownika_akcja || req.query?.id_uzytkownika_akcja;
+
   try {
+    const isAdmin = await czyJestAdminem(idUzytkownikaAkcja);
+    if (!isAdmin) {
+      return res.status(403).json({ error: 'Tylko administrator może usuwać obowiązki rotacyjne!' });
+    }
+
+    const obowRes = await pool.query(
+      'SELECT id_rodziny, nazwa_obowiazku FROM obowiazki WHERE id_obowiazku = $1',
+      [id_obowiazku]
+    );
+
+    if (obowRes.rows.length > 0) {
+      const { id_rodziny, nazwa_obowiazku } = obowRes.rows[0];
+      await pool.query(
+        `DELETE FROM czas_wykonania
+         WHERE id_zadania IN (
+           SELECT l2.id_zadania FROM lista_obowiazkow l2
+           JOIN uzytkownicy u2 ON l2.id_uzytkownika = u2.id_uzytkownika
+           WHERE UPPER(l2.nazwa_zadania) = UPPER($1)
+             AND l2.czas_powtarzania = 'rotacyjne'
+             AND u2.id_rodziny = $2
+         )`,
+        [nazwa_obowiazku, id_rodziny]
+      ).catch(() => {});
+
+      await pool.query(
+        `DELETE FROM lista_obowiazkow
+         WHERE UPPER(nazwa_zadania) = UPPER($1)
+           AND czas_powtarzania = 'rotacyjne'
+           AND id_uzytkownika IN (SELECT id_uzytkownika FROM uzytkownicy WHERE id_rodziny = $2)`,
+        [nazwa_obowiazku, id_rodziny]
+      );
+    }
+
     await pool.query('DELETE FROM obowiazki WHERE id_obowiazku = $1', [id_obowiazku]);
-    res.json({ message: 'Usunięto obowiązek!' });
+    res.json({ message: 'Usunięto obowiązek z kalendarza i statystyk!' });
   } catch (err) {
     console.error('Błąd usuwania obowiązku:', err.message);
     res.status(500).json({ error: 'Błąd serwera' });
+  }
+});
+
+// Statystyki rodziny wyliczane wyłącznie z istniejących kolumn w bazie (bez zmian schematu)
+app.get('/api/statystyki/:id_rodziny', async (req, res) => {
+  const { id_rodziny } = req.params;
+  try {
+    const result = await pool.query(
+      `SELECT 
+         u.id_uzytkownika,
+         u.login,
+         u.typ_mieszkanca,
+         COUNT(l.id_zadania)::int AS lacznie,
+         COUNT(l.id_zadania) FILTER (WHERE l.czy_wykonane = true)::int AS wykonane,
+         COUNT(l.id_zadania) FILTER (WHERE l.czy_wykonane = false)::int AS niewykonane
+       FROM uzytkownicy u
+       LEFT JOIN lista_obowiazkow l ON u.id_uzytkownika = l.id_uzytkownika
+       WHERE u.id_rodziny = $1
+       GROUP BY u.id_uzytkownika, u.login, u.typ_mieszkanca
+       ORDER BY wykonane DESC, u.login ASC`,
+      [id_rodziny]
+    );
+
+    const domownicy = result.rows.map((r) => ({
+      ...r,
+      procent: r.lacznie > 0 ? Math.round((r.wykonane / r.lacznie) * 100) : 0,
+    }));
+
+    const sumaLacznie = domownicy.reduce((acc, r) => acc + r.lacznie, 0);
+    const sumaWykonane = domownicy.reduce((acc, r) => acc + r.wykonane, 0);
+    const sumaNiewykonane = domownicy.reduce((acc, r) => acc + r.niewykonane, 0);
+
+    res.json({
+      podsumowanie: {
+        lacznie: sumaLacznie,
+        wykonane: sumaWykonane,
+        niewykonane: sumaNiewykonane,
+        procent: sumaLacznie > 0 ? Math.round((sumaWykonane / sumaLacznie) * 100) : 0,
+      },
+      domownicy,
+    });
+  } catch (err) {
+    console.error('Błąd pobierania statystyk:', err.message);
+    res.status(500).json({ error: 'Błąd serwera podczas pobierania statystyk' });
   }
 });
 

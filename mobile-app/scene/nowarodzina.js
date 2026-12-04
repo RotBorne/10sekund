@@ -3,23 +3,20 @@ import {
   StyleSheet,
   Text,
   View,
-  ImageBackground,
   TouchableOpacity,
   TextInput,
   ScrollView,
-  FlatList,
   Platform,
 } from 'react-native';
 import { useFonts } from 'expo-font';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import DropDownPicker from 'react-native-dropdown-picker';
 import Checkbox from 'expo-checkbox';
 
-import Sidebar from '../scene/sidebar';
 import { getSessionUser, setSessionUser } from './session';
 
-const API_BASE_URL = Platform.OS === 'web' 
-  ? 'http://localhost:5000' 
+const API_BASE_URL = Platform.OS === 'web'
+  ? 'http://localhost:5000'
   : 'http://10.0.2.2:5000';
 
 const API_URL_DOLACZ = `${API_BASE_URL}/api/dolacz-rodzina`;
@@ -30,8 +27,6 @@ export default function Nowarodzina({ navigation, route }) {
   const currentUser = route?.params?.user || getSessionUser();
   const userLogin = currentUser?.login || route?.params?.login || '';
 
-  const [ifopen, setifopen] = useState(false);
-
   // Tworzenie rodziny
   const [openTyp, setopenTyp] = useState(false);
   const [valueTyp, setvalueTyp] = useState('rodzina');
@@ -41,7 +36,7 @@ export default function Nowarodzina({ navigation, route }) {
   ]);
   const [kod, setkod] = useState(null);
 
-  // Dołączanie do rodziny
+  // Dołączanie do rodziny (automatyczne sprawdzanie kodu bez przycisku "Sprawdź kod")
   const [kodWpisany, setKodWpisany] = useState('');
   const [rodzinaZnaleziona, setRodzinaZnaleziona] = useState(null);
   const [openRolaDolacz, setOpenRolaDolacz] = useState(false);
@@ -51,27 +46,23 @@ export default function Nowarodzina({ navigation, route }) {
   const [komunikat, setKomunikat] = useState('');
   const [typ, setTyp] = useState('error');
   const [check, setcheck] = useState(false);
+  const debounceRef = useRef(null);
 
   const generujKod = () => {
     const losowyKod = Math.random().toString(36).substring(2, 8);
     setkod(losowyKod);
   };
 
-  const zmianakodu = () => {
-    generujKod();
-  };
-
-  const sprawdzKodRodziny = async (kodDoSprawdzenia) => {
-    const kodDoWeryfikacji = (kodDoSprawdzenia !== undefined ? kodDoSprawdzenia : kodWpisany).trim();
-    if (!kodDoWeryfikacji) {
-      setKomunikat('Wpisz kod rodziny!');
-      setTyp('error');
+  const sprawdzKodRodziny = async (kodDoWeryfikacji) => {
+    const czystyKod = (kodDoWeryfikacji || '').trim();
+    if (!czystyKod) {
       setRodzinaZnaleziona(null);
+      setKomunikat('');
       return;
     }
 
     try {
-      const response = await fetch(`${API_URL_SPRAWDZ}/${kodDoWeryfikacji}`);
+      const response = await fetch(`${API_URL_SPRAWDZ}/${czystyKod}`);
       const data = await response.json();
 
       if (!response.ok) {
@@ -103,6 +94,26 @@ export default function Nowarodzina({ navigation, route }) {
     }
   };
 
+  const handleKodChange = (text) => {
+    setKodWpisany(text);
+    setRodzinaZnaleziona(null);
+    setValueRolaDolacz(null);
+    setKomunikat('');
+
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+    }
+
+    const trimmed = text.trim();
+    if (trimmed.length >= 6) {
+      sprawdzKodRodziny(trimmed);
+    } else if (trimmed.length >= 3) {
+      debounceRef.current = setTimeout(() => {
+        sprawdzKodRodziny(trimmed);
+      }, 450);
+    }
+  };
+
   const dolaczDoRodziny = async () => {
     if (!kodWpisany.trim()) {
       setKomunikat('Wpisz kod rodziny!');
@@ -111,7 +122,7 @@ export default function Nowarodzina({ navigation, route }) {
     }
 
     if (!rodzinaZnaleziona) {
-      setKomunikat('Najpierw sprawdź kod rodziny!');
+      setKomunikat('Nie znaleziono rodziny o podanym kodzie!');
       setTyp('error');
       return;
     }
@@ -139,8 +150,8 @@ export default function Nowarodzina({ navigation, route }) {
         setKomunikat(data.error || 'Błąd dołączania do rodziny!');
         setTyp('error');
       } else {
-        const updatedUser = { 
-          ...currentUser, 
+        const updatedUser = {
+          ...currentUser,
           kod_rodziny: kodWpisany.trim(),
           typ_mieszkanca: valueRolaDolacz,
           id_rodziny: data.rodzina?.id_rodziny || currentUser?.id_rodziny,
@@ -150,7 +161,7 @@ export default function Nowarodzina({ navigation, route }) {
         setTyp('poprawny');
         setTimeout(() => {
           navigation.navigate('Profil', { user: updatedUser });
-        }, 1000);
+        }, 800);
       }
     } catch (err) {
       console.error('Błąd połączenia:', err);
@@ -183,8 +194,8 @@ export default function Nowarodzina({ navigation, route }) {
         setKomunikat(data.error || 'Błąd tworzenia rodziny');
         setTyp('error');
       } else {
-        const updatedUser = { 
-          ...currentUser, 
+        const updatedUser = {
+          ...currentUser,
           kod_rodziny: kod,
           typ_mieszkanca: 'admin',
           id_rodziny: data.id_rodziny,
@@ -194,7 +205,7 @@ export default function Nowarodzina({ navigation, route }) {
         setTyp('poprawny');
         setTimeout(() => {
           navigation.navigate('Profil', { user: updatedUser });
-        }, 1000);
+        }, 800);
       }
     } catch (err) {
       console.error('Błąd połączenia:', err);
@@ -211,19 +222,27 @@ export default function Nowarodzina({ navigation, route }) {
   }
 
   return (
-    <ScrollView>
-      <View style={styles.container}>
-        <View style={styles.header}>
+    <View style={styles.container}>
+      <View style={styles.topHeader}>
+        <Text style={styles.brandLogo}>Co Kto?</Text>
+      </View>
+
+      <ScrollView style={styles.bodyScroll} contentContainerStyle={styles.body}>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            {check ? 'Nowa rodzina' : 'Dołącz do rodziny'}
+          </Text>
+
           <TouchableOpacity
-            style={styles.menuButton}
-            onPress={() => setifopen(true)}>
-            <Text style={styles.normalText}>=</Text>
-          </TouchableOpacity>
-          <Text style={styles.whiteHeaderText}> Co Kto?</Text>
-        </View>
-        <View style={styles.body}>
-            <Text style={styles.blackHeaderText}>Nowa rodzina</Text>
-            <View style={styles.conteiner2}>
+            style={styles.checkboxRow}
+            onPress={() => {
+              const val = !check;
+              setcheck(val);
+              setKomunikat('');
+              setRodzinaZnaleziona(null);
+              setValueRolaDolacz(null);
+            }}
+          >
             <Checkbox
               style={styles.checkboxStyle}
               value={check}
@@ -233,38 +252,33 @@ export default function Nowarodzina({ navigation, route }) {
                 setRodzinaZnaleziona(null);
                 setValueRolaDolacz(null);
               }}
-              color={check ? '#4e1f08de':'black'}
+              color={check ? '#4b72d6' : undefined}
             />
-            <Text style={styles.normalText}>Załóż nową rodzine</Text>
-            </View>
-            {check === false ? (
-            <View style={{ alignItems: 'center', width: '100%' }}>
-              <TextInput 
-                style={styles.inputText} 
-                placeholder="wpisz kod"
+            <Text style={styles.checkboxLabel}>Załóż nową rodzinę</Text>
+          </TouchableOpacity>
+
+          {check === false ? (
+            <View style={{ width: '100%' }}>
+              <Text style={styles.label}>Kod rodziny:</Text>
+              <TextInput
+                style={styles.inputText}
+                placeholder="Wpisz kod rodziny"
+                placeholderTextColor="#9ca3af"
                 value={kodWpisany}
-                onChangeText={(text) => {
-                  setKodWpisany(text);
-                  setRodzinaZnaleziona(null);
-                  setValueRolaDolacz(null);
-                  setKomunikat('');
-                  if (text.trim().length === 6) {
-                    sprawdzKodRodziny(text.trim());
-                  }
-                }}
+                onChangeText={handleKodChange}
+                autoCapitalize="none"
               />
-              <TouchableOpacity onPress={() => sprawdzKodRodziny()} style={styles.button2}>
-                <Text style={styles.normalText}> Sprawdź kod </Text>
-              </TouchableOpacity>
 
               {rodzinaZnaleziona && (
-                <View style={{ alignItems: 'center', width: '100%' }}>
-                  <Text style={[styles.blackHeaderText, { marginTop: 10, fontSize: 32 }]}>
-                    {rodzinaZnaleziona.typ_rodziny === 'wspollokatorzy' ? 'Współlokatorzy' : 'Rodzina'}
-                  </Text>
+                <View style={{ width: '100%', marginTop: 14, zIndex: 2000 }}>
+                  <View style={styles.foundBadge}>
+                    <Text style={styles.foundBadgeText}>
+                      {rodzinaZnaleziona.typ_rodziny === 'wspollokatorzy' ? 'Współlokatorzy' : 'Rodzina'}
+                    </Text>
+                  </View>
 
-                  <Text style={styles.normalText}>Wybierz role:</Text>
-                  <View style={styles.dropdown}>
+                  <Text style={styles.label}>Wybierz rolę:</Text>
+                  <View style={{ zIndex: 2000 }}>
                     <DropDownPicker
                       open={openRolaDolacz}
                       value={valueRolaDolacz}
@@ -272,23 +286,24 @@ export default function Nowarodzina({ navigation, route }) {
                       setOpen={setOpenRolaDolacz}
                       setValue={setValueRolaDolacz}
                       setItems={setItemRolaDolacz}
-                      style={styles.button3}
-                      textStyle={styles.dropdownbutton}
-                      placeholder="Wybierz role"
+                      style={styles.dropdownStyle}
+                      textStyle={styles.dropdownText}
+                      dropDownContainerStyle={styles.dropdownContainer}
+                      placeholder="Wybierz rolę"
                       listMode="SCROLLVIEW"
                     />
                   </View>
 
-                  <TouchableOpacity onPress={dolaczDoRodziny} style={styles.button2}>
-                    <Text style={styles.normalText}> Potwierdź </Text>
+                  <TouchableOpacity onPress={dolaczDoRodziny} style={styles.primaryBtn}>
+                    <Text style={styles.primaryBtnText}>Potwierdź</Text>
                   </TouchableOpacity>
                 </View>
               )}
             </View>
-            ) : (
-            <View style={{ alignItems: 'center', width: '100%' }}>
-              <Text style={styles.normalText}>Wybierz typ rodziny:</Text>
-              <View style={styles.dropdown}>
+          ) : (
+            <View style={{ width: '100%', zIndex: 2000 }}>
+              <Text style={styles.label}>Wybierz typ rodziny:</Text>
+              <View style={{ zIndex: 2000 }}>
                 <DropDownPicker
                   open={openTyp}
                   value={valueTyp}
@@ -296,171 +311,226 @@ export default function Nowarodzina({ navigation, route }) {
                   setOpen={setopenTyp}
                   setValue={setvalueTyp}
                   setItems={setitemTyp}
-                  style={styles.button3}
-                  textStyle={styles.dropdownbutton}
+                  style={styles.dropdownStyle}
+                  textStyle={styles.dropdownText}
+                  dropDownContainerStyle={styles.dropdownContainer}
                   placeholder="Wybierz Typ"
                   listMode="SCROLLVIEW"
                 />
               </View>
 
-              <Text style={styles.normalText}> Twój kod rodziny: </Text>
-              <TouchableOpacity onPress={zmianakodu} style={styles.button2}>
-                <Text style={styles.normalText}> pokaż kod </Text>
+              <Text style={[styles.label, { marginTop: 14 }]}>Twój kod rodziny:</Text>
+              <TouchableOpacity onPress={generujKod} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryBtnText}>Wygeneruj kod</Text>
               </TouchableOpacity>
 
               {kod !== null && (
-                <View style={{ alignItems: 'center', width: '100%' }}>
-                  <Text style={styles.normalText}>{kod}</Text>
-                  <TouchableOpacity onPress={stworzNowaRodzine}>
-                    <Text style={styles.button2}> Zatwierdź nową rodzinę </Text>
+                <View style={{ width: '100%', marginTop: 14 }}>
+                  <View style={styles.codeBox}>
+                    <Text style={styles.codeText}>{kod}</Text>
+                  </View>
+                  <TouchableOpacity onPress={stworzNowaRodzine} style={styles.primaryBtn}>
+                    <Text style={styles.primaryBtnText}>Zatwierdź nową rodzinę</Text>
                   </TouchableOpacity>
                 </View>
               )}
             </View>
-            )}
+          )}
 
-            {komunikat !== '' && (
-              <Text style={typ === 'error' ? styles.error : styles.komunikaty}>
-                {komunikat}
-              </Text>
-            )}
+          {komunikat !== '' && (
+            <Text style={typ === 'error' ? styles.error : styles.success}>
+              {komunikat}
+            </Text>
+          )}
         </View>
-      </View>
-      {ifopen ? (
-        <Sidebar navigation={navigation} onClose={() => setifopen(false)} />
-      ) : null}
+      </ScrollView>
+
       <StatusBar style="auto" />
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
-    alignContent: 'center',
-    minHeight: 800,
+    backgroundColor: '#89a8e6',
   },
-  conteiner2: {
-    flexDirection: 'row',
+  topHeader: {
+    width: '100%',
+    backgroundColor: '#ffffff',
+    paddingTop: 38,
+    paddingBottom: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    width: '100%',
-    marginVertical: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 4,
   },
-  checkboxStyle:{
-    marginRight: 10,
-  },
-  header: {
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    paddingTop: 30,
-  },
-  normalText: {
-    fontSize: 30,
-    color: 'black',
+  brandLogo: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#4b72d6',
     fontFamily: 'common font',
-    textAlign: 'left',
-    marginTop: 20,
+  },
+  bodyScroll: {
+    flex: 1,
+    backgroundColor: '#89a8e6',
   },
   body: {
-    flex: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    minHeight: 500,
-  },
-  whiteHeaderText: {
-    flex: 1,
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  blackHeaderText: {
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    marginBottom: 10,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  button2: {
-    fontSize: 30,
-    width: '60%',
-    backgroundColor: '#3a0e00bb',
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    margin: 30,
-    shadowColor: 'black',
-    shadowOffset: { width: 2, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
+    paddingVertical: 30,
+    paddingHorizontal: 16,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 460,
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    padding: 26,
+    shadowColor: '#1e3a8a',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
+    elevation: 6,
+  },
+  cardTitle: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: '#111827',
+    fontFamily: 'common font',
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f1f5fd',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 16,
+  },
+  checkboxStyle: {
+    marginRight: 10,
+  },
+  checkboxLabel: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#1e293b',
+    fontFamily: 'common font',
+  },
+  label: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#374151',
+    fontFamily: 'common font',
+    marginTop: 6,
+    marginBottom: 6,
   },
   inputText: {
-    borderWidth: 2,
-    borderColor: '#313131',
-    fontSize: 30,
-    color: 'black',
+    borderWidth: 1.5,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    fontSize: 18,
+    color: '#111827',
     fontFamily: 'common font',
     textAlign: 'center',
-    padding: 5,
-    margin: 5,
-    minWidth: 200,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
   },
-  menuButton: {
-    fontSize: 30,
-    color: 'black',
+  foundBadge: {
+    backgroundColor: '#dbe6f8',
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  foundBadgeText: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#1e3a8a',
     fontFamily: 'common font',
-    textAlign: 'center',
-    width: 50,
-    height: 50,
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 5,
   },
-  dropdown: {
-    zIndex: 998,
+  dropdownStyle: {
+    borderWidth: 1.5,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+  },
+  dropdownText: {
+    fontSize: 16,
+    color: '#111827',
+    fontFamily: 'common font',
+  },
+  dropdownContainer: {
+    borderWidth: 1.5,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+  },
+  codeBox: {
+    backgroundColor: '#f1f5fd',
+    borderWidth: 1.5,
+    borderColor: '#4b72d6',
+    borderRadius: 12,
+    paddingVertical: 12,
     alignItems: 'center',
-    textAlign: 'center',
-    justifyContent: 'center',
-    margin: 30,
+  },
+  codeText: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#1e3a8a',
+    letterSpacing: 2,
+    fontFamily: 'common font',
+  },
+  primaryBtn: {
+    backgroundColor: '#4b72d6',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 18,
+  },
+  primaryBtnText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '800',
+    fontFamily: 'common font',
+  },
+  secondaryBtn: {
+    backgroundColor: '#f1f5fd',
+    borderWidth: 1.5,
+    borderColor: '#4b72d6',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    color: '#4b72d6',
+    fontSize: 16,
+    fontWeight: '700',
+    fontFamily: 'common font',
   },
   error: {
-    fontSize: 25,
-    color: 'red',
+    fontSize: 14,
+    color: '#ef4444',
     fontFamily: 'common font',
     textAlign: 'center',
-    marginTop: 10,
+    marginTop: 12,
+    fontWeight: '600',
   },
-  komunikaty: {
-    fontSize: 25,
-    color: '#025e07',
+  success: {
+    fontSize: 14,
+    color: '#16a34a',
     fontFamily: 'common font',
     textAlign: 'center',
-    marginTop: 10,
-  },
-  dropdownbutton: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  button3:{
-    fontSize: 30,
-    backgroundColor:'#3a0e00bb',
-    alignItems:'center',
-    justifyContent: 'center',
-    shadowColor: 'black',
-    shadowOffset:{width: 2, height: 20},
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
+    marginTop: 12,
+    fontWeight: '700',
   },
 });
