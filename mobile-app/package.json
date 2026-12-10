@@ -29,7 +29,8 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "test:unit": "vitest run"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": [
@@ -37,5 +38,8 @@
       "eslint --fix"
     ]
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
 }
