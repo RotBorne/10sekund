@@ -1,0 +1,17 @@
+config:
+  target: "http://localhost:8081" # zmień na port swojego serwera Express
+  phases:
+    - duration: 15
+      arrivalRate: 10 # 10 wirtualnych użytkowników na sekundę przez 15 sekund
+
+scenarios:
+  - name: "Dodawanie i pobieranie zadań"
+    flow:
+      - post:
+          url: "/zadania" # podmień na swój prawdziwy endpoint z server.js
+          json:
+            nazwa_zadania: "Test obciążeniowy"
+            czy_w_kalendarzu: true
+            id_uzytkownika: 1
+      - get:
+          url: "/zadania"
