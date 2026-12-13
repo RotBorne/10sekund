@@ -778,16 +778,15 @@ app.patch('/api/obowiazki/:id_obowiazku', async (req, res) => {
     const jutro = new Date(dzisiaj);
     jutro.setDate(jutro.getDate() + 1);
 
-    let odKiedyDate = null;
-    if (typPowt === 'dni_tygodnia') {
-      // Zmiana w dniach tygodnia wchodzi w życie od następnego tygodnia
-      odKiedyDate = pobierzPoczatekNastepnegoTygodnia();
-    } else {
-      // Zmiana w trybie co X dni wchodzi w życie od podanej daty rozpoczęcia (domyślnie od jutra)
+    let odKiedyDate = jutro;
+    if (typPowt === 'co_ile_dni' && data_rozpoczecia) {
       const parsed = parsujDateWejsciowa(data_rozpoczecia);
-      odKiedyDate = parsed || jutro;
-      if (odKiedyDate < dzisiaj) {
-        return res.status(400).json({ error: `Wybierz datę po ${formatujDatePL(dzisiaj)}` });
+      if (parsed) {
+        if (parsed < dzisiaj) {
+          return res.status(400).json({ error: `Wybierz datę po ${formatujDatePL(dzisiaj)}` });
+        }
+        // Zmiana obowiązuje najwcześniej od następnego dnia (jutro)
+        odKiedyDate = parsed > jutro ? parsed : jutro;
       }
     }
 
@@ -981,43 +980,130 @@ app.delete('/api/obowiazki/:id_obowiazku', async (req, res) => {
   }
 });
 
-// Statystyki rodziny wyliczane wyłącznie z istniejących kolumn w bazie (bez zmian schematu)
+// Statystyki rodziny wyliczane wyłącznie z istniejących kolumn w bazie (tylko zadania rotacyjne)
 app.get('/api/statystyki/:id_rodziny', async (req, res) => {
   const { id_rodziny } = req.params;
+  const { okres = '30dni', rok, miesiac } = req.query;
+
   try {
-    const result = await pool.query(
-      `SELECT 
-         u.id_uzytkownika,
-         u.login,
-         u.typ_mieszkanca,
-         COUNT(l.id_zadania)::int AS lacznie,
-         COUNT(l.id_zadania) FILTER (WHERE l.czy_wykonane = true)::int AS wykonane,
-         COUNT(l.id_zadania) FILTER (WHERE l.czy_wykonane = false)::int AS niewykonane
-       FROM uzytkownicy u
-       LEFT JOIN lista_obowiazkow l ON u.id_uzytkownika = l.id_uzytkownika
+    // 0. Data założenia rodziny (do ograniczenia wyboru miesięcy na froncie)
+    const rodzinaRes = await pool.query(
+      `SELECT EXTRACT(YEAR FROM czas_stworzenia)::int AS rok,
+              EXTRACT(MONTH FROM czas_stworzenia)::int AS miesiac
+       FROM rodzina
+       WHERE id_rodziny = $1`,
+      [id_rodziny]
+    );
+    const teraz = new Date();
+    const dataZalozeniaRodziny = rodzinaRes.rows[0] || {
+      rok: teraz.getFullYear(),
+      miesiac: teraz.getMonth() + 1,
+    };
+
+    // 1. Warunek okresu na podstawie kolumny data_zadania
+    let dateFilterSql = '';
+    const params = [id_rodziny];
+
+    if (okres === '30dni') {
+      dateFilterSql = `AND l.data_zadania >= CURRENT_DATE - INTERVAL '30 days'`;
+    } else if (okres === 'miesiac' && rok && miesiac) {
+      params.push(parseInt(rok, 10), parseInt(miesiac, 10));
+      dateFilterSql = `AND EXTRACT(YEAR FROM l.data_zadania) = $2 AND EXTRACT(MONTH FROM l.data_zadania) = $3`;
+    }
+
+    // 2. Dostępne miesiące z historycznych/przyszłych rekordów zadań rotacyjnych
+    const miesiaceRes = await pool.query(
+      `SELECT DISTINCT
+         EXTRACT(YEAR FROM l.data_zadania)::int AS rok,
+         EXTRACT(MONTH FROM l.data_zadania)::int AS miesiac
+       FROM lista_obowiazkow l
+       JOIN uzytkownicy u ON l.id_uzytkownika = u.id_uzytkownika
        WHERE u.id_rodziny = $1
-       GROUP BY u.id_uzytkownika, u.login, u.typ_mieszkanca
-       ORDER BY wykonane DESC, u.login ASC`,
+         AND l.czas_powtarzania = 'rotacyjne'
+         AND l.data_zadania IS NOT NULL
+       ORDER BY rok DESC, miesiac DESC`,
       [id_rodziny]
     );
 
-    const domownicy = result.rows.map((r) => ({
-      ...r,
-      procent: r.lacznie > 0 ? Math.round((r.wykonane / r.lacznie) * 100) : 0,
+    // 3. Podsumowanie ogólne per domownik (tylko osoby mające przypisane zadania rotacyjne w wybranym okresie)
+    const domownicyRes = await pool.query(
+      `SELECT
+         u.id_uzytkownika,
+         u.login,
+         COUNT(l.id_zadania)::int AS przypisane,
+         COUNT(l.id_zadania) FILTER (WHERE l.czy_wykonane = true)::int AS wykonane
+       FROM lista_obowiazkow l
+       JOIN uzytkownicy u ON l.id_uzytkownika = u.id_uzytkownika
+       WHERE u.id_rodziny = $1
+         AND l.czas_powtarzania = 'rotacyjne'
+         ${dateFilterSql}
+       GROUP BY u.id_uzytkownika, u.login
+       ORDER BY wykonane DESC, u.login ASC`,
+      params
+    );
+
+    const sumaWykonanDomu = domownicyRes.rows.reduce((acc, r) => acc + r.wykonane, 0);
+    const domownicy = domownicyRes.rows.map((r) => ({
+      id_uzytkownika: r.id_uzytkownika,
+      login: r.login,
+      przypisane: r.przypisane,
+      wykonane: r.wykonane,
+      procent: sumaWykonanDomu > 0 ? Math.round((r.wykonane / sumaWykonanDomu) * 100) : 0,
     }));
 
-    const sumaLacznie = domownicy.reduce((acc, r) => acc + r.lacznie, 0);
-    const sumaWykonane = domownicy.reduce((acc, r) => acc + r.wykonane, 0);
-    const sumaNiewykonane = domownicy.reduce((acc, r) => acc + r.niewykonane, 0);
+    // 4. Statystyki per zadanie rotacyjne (wyłącznie osoby przypisane do danego zadania w tym okresie)
+    const zadaniaRes = await pool.query(
+      `SELECT
+         UPPER(l.nazwa_zadania) AS nazwa_zadania,
+         u.id_uzytkownika,
+         u.login,
+         COUNT(l.id_zadania)::int AS przypisane,
+         COUNT(l.id_zadania) FILTER (WHERE l.czy_wykonane = true)::int AS wykonane
+       FROM lista_obowiazkow l
+       JOIN uzytkownicy u ON l.id_uzytkownika = u.id_uzytkownika
+       WHERE u.id_rodziny = $1
+         AND l.czas_powtarzania = 'rotacyjne'
+         ${dateFilterSql}
+       GROUP BY UPPER(l.nazwa_zadania), u.id_uzytkownika, u.login
+       ORDER BY UPPER(l.nazwa_zadania) ASC, wykonane DESC, u.login ASC`,
+      params
+    );
+
+    const zadaniaMap = {};
+    zadaniaRes.rows.forEach((row) => {
+      if (!zadaniaMap[row.nazwa_zadania]) {
+        zadaniaMap[row.nazwa_zadania] = {
+          nazwa_zadania: row.nazwa_zadania,
+          wykonano_lacznie: 0,
+          uczestnicy: [],
+        };
+      }
+      zadaniaMap[row.nazwa_zadania].wykonano_lacznie += row.wykonane;
+      zadaniaMap[row.nazwa_zadania].uczestnicy.push({
+        id_uzytkownika: row.id_uzytkownika,
+        login: row.login,
+        przypisane: row.przypisane,
+        wykonane: row.wykonane,
+      });
+    });
+
+    const zadania = Object.values(zadaniaMap).map((z) => ({
+      nazwa_zadania: z.nazwa_zadania,
+      wykonano_lacznie: z.wykonano_lacznie,
+      uczestnicy: z.uczestnicy.map((u) => ({
+        ...u,
+        procent: z.wykonano_lacznie > 0 ? Math.round((u.wykonane / z.wykonano_lacznie) * 100) : 0,
+      })),
+    }));
 
     res.json({
+      data_zalozenia_rodziny: dataZalozeniaRodziny,
+      dostepne_miesiace: miesiaceRes.rows,
       podsumowanie: {
-        lacznie: sumaLacznie,
-        wykonane: sumaWykonane,
-        niewykonane: sumaNiewykonane,
-        procent: sumaLacznie > 0 ? Math.round((sumaWykonane / sumaLacznie) * 100) : 0,
+        wykonano_lacznie: sumaWykonanDomu,
+        domownicy,
       },
-      domownicy,
+      zadania,
     });
   } catch (err) {
     console.error('Błąd pobierania statystyk:', err.message);
