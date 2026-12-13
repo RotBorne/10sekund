@@ -1,0 +1,15 @@
+config:
+  target: "http://localhost:5000"
+  phases:
+    - duration: 15
+      arrivalRate: 10 # 10 wirtualnych użytkowników na sekundę przez 15 sekund
+
+scenarios:
+  - name: "2. Statystyki wkładu użytkownika — pobieranie statystyk dla różnych okresów"
+    flow:
+      - get:
+          url: "/api/statystyki/1?okres=30dni"
+      - get:
+          url: "/api/statystyki/1?okres=calosc"
+      - get:
+          url: "/api/obowiazki/1"

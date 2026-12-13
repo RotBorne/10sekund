@@ -1,0 +1,27 @@
+config:
+  target: "http://localhost:5000"
+  phases:
+    - duration: 15
+      arrivalRate: 10 # 10 wirtualnych użytkowników na sekundę przez 15 sekund
+
+scenarios:
+  - name: "5. Cotygodniowa rotacja obowiązków — tworzenie obowiązku i odczyt kalendarza"
+    flow:
+      - post:
+          url: "/api/obowiazki"
+          json:
+            id_rodziny: 1
+            id_uzytkownika_akcja: 1
+            nazwa_obowiazku: "ODKURZANIE ROTACJA"
+            typ_powtarzania: "dni_tygodnia"
+            dni_tygodnia: "PON"
+            liczba: 1
+            jednostka: "tygodnie"
+            data_rozpoczecia: "14.12.2026"
+            uczestnicy:
+              - 1
+              - 2
+      - get:
+          url: "/api/obowiazki/1"
+      - get:
+          url: "/api/zadania-kalendarz/1"
