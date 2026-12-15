@@ -1,3 +1,4 @@
+//import bibliotek
 import { StatusBar } from 'expo-status-bar';
 import {
   StyleSheet,
@@ -12,10 +13,12 @@ import { useFonts } from 'expo-font';
 import { useState, useContext } from 'react';
 import DropDownPicker from 'react-native-dropdown-picker';
 import Checkbox from 'expo-checkbox';
-
 import { ValueContext } from '../context/typ';
-import Sidebar from '../scene/sidebar';
-import { getSessionUser, setSessionUser } from './session';
+
+//import komponentów
+import Sidebar from "../components/sidebar";
+import { getSessionUser } from '../components/session';
+import {styles} from '../components/normalStyle.js';
 
 const API_URL_DOLACZ = Platform.OS === 'web' 
   ? 'http://localhost:5000/api/dolacz-rodzina' 
@@ -191,20 +194,17 @@ export default function Nowarodzina({ navigation, route }) {
         <View style={styles.container}>
           <View style={styles.header}>
             <TouchableOpacity
-              style={styles.menuButton}
+              style={styles.sidebarButton}
               onPress={() => setifopen(true)}>
-              <Text style={styles.menuButtonText}>=</Text>
+              <Text style={styles.sidebarText}>...</Text>
             </TouchableOpacity>
             <Text style={styles.whiteHeaderText}>Co Kto?</Text>
-            <View style={{ width: 50, margin: 10 }} />
           </View>
 
-          <View style={styles.body}>
-            <Text style={styles.blackHeaderText}>Nowa rodzina</Text>
-            
-            <View style={styles.conteiner2}>
+          <View style={styles.body}>            
+            <View style={{flexDirection: 'row'}}>
               <Checkbox
-                style={styles.checkboxStyle}
+                style={styles.checkBox}
                 value={check}
                 onValueChange={(val) => {
                   setcheck(val);
@@ -216,6 +216,8 @@ export default function Nowarodzina({ navigation, route }) {
             </View>
 
             {check === false ? (
+              <View style={styles.panel}>                
+                <Text style={styles.blackHeaderText}>Dołącz do rodziny</Text>
               <View style={{ alignItems: 'center', width: '100%' }}>
                 <TextInput 
                   style={styles.inputText} 
@@ -224,14 +226,17 @@ export default function Nowarodzina({ navigation, route }) {
                   value={kodWpisany}
                   onChangeText={setKodWpisany}
                 />
-                <TouchableOpacity style={styles.buttonContainer} onPress={dolaczDoRodziny}>
+                <TouchableOpacity style={styles.button} onPress={dolaczDoRodziny}>
                   <Text style={styles.buttonText}>Potwierdź</Text>
                 </TouchableOpacity>
               </View>
+              </View>
             ) : (
-              <View style={{ alignItems: 'center', width: '100%', zIndex: 1000 }}>
-                <Text style={styles.normalText}>Wybierz typ grupy:</Text>
-                <View style={styles.dropdown}>
+              <View style={styles.panel}>     
+                <Text style={styles.blackHeaderText}>Nowa rodzina</Text>
+              <View style={{ width: '100%' }}>
+                <Text style={localStyles.dropdownText}>Wybierz typ grupy:</Text>
+                <View style={localStyles.dropdown}>
                   <DropDownPicker
                     open={openTyp}
                     value={valueTyp}
@@ -239,32 +244,34 @@ export default function Nowarodzina({ navigation, route }) {
                     setOpen={setopenTyp}
                     setValue={setvalueTyp}
                     setItems={setitemTyp}
-                    style={styles.button3}
-                    textStyle={styles.dropdownbutton}
+                    style={localStyles.dropdownButton}
+                    textStyle={localStyles.dropdownText}
                     placeholder="Wybierz Typ"
                     zIndex={3000}
                     zIndexInverse={1000}
                   />
                 </View>
 
-                <Text style={styles.normalText}>Twój kod rodziny:</Text>
-                <TouchableOpacity onPress={generujKod} style={styles.buttonContainer}>
-                  <Text style={styles.buttonText}>Pokaż kod</Text>
+                
+                <TouchableOpacity onPress={generujKod} style={styles.button}>
+                  <Text style={styles.buttonText}>Pokaż kod rodziny</Text>
                 </TouchableOpacity>
 
                 {kod !== null && (
                   <View style={{ alignItems: 'center', width: '100%' }}>
-                    <Text style={styles.normalText}>{kod}</Text>
-                    <TouchableOpacity style={styles.buttonContainer} onPress={stworzNowaRodzine}>
+                    <Text style={localStyles.text}>Twój kod rodziny to:</Text>
+                    <Text style={[localStyles.text,{letterSpacing:1}, {fontWeight: '600'}]}>{kod}</Text>
+                    <TouchableOpacity style={styles.button} onPress={stworzNowaRodzine}>
                       <Text style={styles.buttonText}>Zatwierdź nową rodzinę</Text>
                     </TouchableOpacity>
                   </View>
                 )}
               </View>
+              </View>
             )}
 
             {komunikat !== '' && (
-              <Text style={typKomunikatu === 'error' ? styles.error : styles.komunikaty}>
+              <Text style={typKomunikatu === 'error' ? styles.error : styles.success}>
                 {komunikat}
               </Text>
             )}
@@ -281,155 +288,26 @@ export default function Nowarodzina({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    minHeight: 800,
-  },
-  conteiner2: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    marginVertical: 10,
-  },
-  checkboxStyle: {
-    marginRight: 10,
-  },
-  header: {
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingTop: 30,
-  },
-  normalText: {
-    fontSize: 24,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    marginTop: 10,
-  },
-  roleInfoText: {
-    fontSize: 18,
-    color: '#4e1f08de',
-    fontWeight: 'bold',
-    fontFamily: 'common font',
-    marginBottom: 10,
-  },
-  codeDisplay: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#4e1f08de',
-    fontFamily: 'common font',
-    letterSpacing: 3,
-    marginVertical: 5,
-  },
-  body: {
-    flex: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    paddingBottom: 40,
-    minHeight: 500,
-  },
-  whiteHeaderText: {
-    flex: 1,
-    fontWeight: 'bold',
-    fontSize: 36,
-    paddingBottom: 10,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  blackHeaderText: {
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 36,
-    marginVertical: 15,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  buttonContainer: {
-    width: '80%',
-    maxWidth: 300,
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 12,
-    marginVertical: 15,
-    shadowColor: 'black',
-    shadowOffset: { width: 2, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 5,
-  },
-  buttonText: {
-    fontSize: 22,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  inputText: {
-    borderWidth: 2,
-    borderColor: '#313131',
-    fontSize: 24,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    padding: 10,
-    margin: 10,
-    width: '85%',
-    maxWidth: 300,
-    backgroundColor: 'white',
-  },
-  menuButton: {
-    width: 50,
-    height: 50,
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 10,
-  },
-  menuButtonText: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-  },
+const localStyles = StyleSheet.create({
   dropdown: {
-    zIndex: 998,
-    width: '85%',
-    maxWidth: 300,
-    alignItems: 'center',
-    justifyContent: 'center',
+    zIndex:998,
+    backgroundColor: '#ffc9a228',
+    width: '100%',
     marginVertical: 15,
   },
-  error: {
-    fontSize: 22,
-    color: 'red',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    marginTop: 15,
+  dropdownButton:{
+    backgroundColor: '#ffc9a236',
   },
-  komunikaty: {
-    fontSize: 22,
-    color: '#025e07',
+  dropdownText:{
+    fontSize:20,
     fontFamily: 'common font',
+    fontWeight: '400',    
     textAlign: 'center',
-    marginTop: 15,
   },
-  dropdownbutton: {
+  text:{
+    textAlign: 'center',
     fontSize: 20,
-    color: 'black',
     fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  button3: {
-    backgroundColor: '#fff',
-    borderWidth: 2,
-    borderColor: '#313131',
+    margin:5,
   },
 });

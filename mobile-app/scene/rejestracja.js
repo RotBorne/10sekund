@@ -1,7 +1,18 @@
+//import bibliotek
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, TextInput, ScrollView, Platform } from 'react-native';
+import { 
+  StyleSheet, 
+  Text, 
+  View,
+  TouchableOpacity, 
+  TextInput, 
+  ScrollView, 
+  Platform } from 'react-native';
 import { useFonts } from 'expo-font';
+
+//import komponentów
+import {styles} from '../components/normalStyle';
 
 const API_URL = Platform.OS === 'web' 
   ? 'http://localhost:5000/api/rejestracja' 
@@ -75,11 +86,11 @@ export default function Rejestracja({ navigation }) {
     <ScrollView style={{ flex: 1 }}>
       <View style={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.whiteHeaderText}>Co Kto?</Text>
+          <Text style={styles.whiteHeaderText}>Co? Kto?</Text>
         </View>
         <View style={styles.body}>
             <Text style={styles.blackHeaderText}>Rejestracja</Text>
-
+        <View style={localStyles.panel}>
             <Text style={styles.normalText}>Login:</Text>
             <TextInput
               style={styles.inputText}
@@ -106,19 +117,19 @@ export default function Rejestracja({ navigation }) {
               onChangeText={(val) => setPowtorz(val)}
             />
 
-            <TouchableOpacity onPress={warRej}>
-              <Text style={styles.button2}>Zarejestruj</Text>
+            <TouchableOpacity style={styles.button} onPress={warRej}>
+              <Text style={styles.buttonText}>Zarejestruj</Text>
             </TouchableOpacity>
 
             {komunikat !== '' && (
-              <Text style={typ === 'error' ? styles.error : styles.komunikaty}>
+              <Text style={typ === 'error' ? styles.error : styles.success}>
                 {komunikat}
               </Text>
             )}
-
-            <Text style={styles.normalText}>Masz Konto?</Text>
-            <TouchableOpacity onPress={() => navigation.goBack()}>
-              <Text style={styles.button2}>Zaloguj się</Text>
+            </View>
+            <Text style={localStyles.Text}>Masz Konto?</Text>
+            <TouchableOpacity style={styles.button} onPress={() => navigation.goBack()}>
+              <Text style={styles.buttonText}>Zaloguj się</Text>
             </TouchableOpacity>
           <StatusBar style="auto" />
         </View>
@@ -127,92 +138,20 @@ export default function Rejestracja({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    minHeight:800,
+const localStyles = StyleSheet.create({
+  panel:{    
+    padding:5,
+    borderWidth: 1,
+    backgroundColor: '#ffc9a249',
+    borderColor: '#494949be',
+    borderRadius:5,
+    margin:5,
   },
-  conteiner2: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  header: {
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center',
-    paddingTop: 30,
-  },
-  normalText: {
-    fontSize: 30,
+  Text:{    
+    fontSize: 18,
     color: 'black',
     fontFamily: 'common font',
-    textAlign: 'left',
-    marginTop: 20,
-  },
-  body: {
-    flex: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    paddingBottom: 40,
-  },
-  whiteHeaderText: {
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  blackHeaderText: {
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  button2: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    width: '60%',
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 30,
-    shadowColor: 'black',
-    shadowOffset: { width: 2, height: 2 },
-    shadowOpacity: 2,
-    shadowRadius: 10,
-  },
-  inputText: {
-    borderWidth: 2,
-    borderColor: '#313131',
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    padding: 5,
-    margin: 5,
-    minWidth: 200,
-  },
-  error: {
-    fontSize: 25,
-    color: 'red',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    marginTop: 10,
-  },
-  komunikaty: {
-    fontSize: 25,
-    color: '#025e07',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    marginTop: 10,
+    fontWeight:'450',
+    paddingTop: 15,
   },
 });

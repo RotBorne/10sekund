@@ -17,8 +17,9 @@ import { useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Checkbox from 'expo-checkbox';
 
-import Sidebar from '../scene/sidebar';
-import { getSessionUser } from './session';
+import Sidebar from '../components/sidebar';
+import { getSessionUser } from '../components/session';
+import {styles} from '../components/normalStyle.js';
 
 const API_URL = Platform.OS === 'web'
   ? 'http://localhost:5000'
@@ -32,22 +33,44 @@ const pokazKomunikat = (tytul, tresc) => {
   }
 };
 
+function sprawdzFormatGodziny(godzina) {
+  if (typeof godzina !== 'string') return false;
+
+  const tekst = godzina.trim();
+  if (tekst === '') return 'Brak';
+
+  if (!/^\d{2}:\d{2}$/.test(tekst)) return false;
+
+  const [godzinyStr, minutyStr] = tekst.split(':');
+  const godziny = Number(godzinyStr);
+  const minuty = Number(minutyStr);
+
+  if (godziny < 0 || godziny > 23) return false;
+  if (minuty < 0 || minuty > 59) return false;
+
+  return true;
+}
+
 const walidujDate = (dataStr) => {
   if (!dataStr || dataStr.trim() === '') return true;
 
-  const regex = /^(\d{2})\.(\d{2})\.(\d{4})$/;
-  const match = dataStr.match(regex);
+  const regex = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const match = dataStr.trim().match(regex);
   if (!match) return false;
 
-  const dzien = parseInt(match[1], 10);
+  const rok = parseInt(match[1], 10);
   const miesiac = parseInt(match[2], 10);
-  const rok = parseInt(match[3], 10);
+  const dzien = parseInt(match[3], 10);
 
   if (miesiac < 1 || miesiac > 12) return false;
   if (rok < 1900 || rok > 2100) return false;
 
-  const dniWMiesiacy = [31, (rok % 4 === 0 && rok % 100 !== 0) || (rok % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  if (dzien < 1 || dzien > dniWMiesiacy[miesiac - 1]) return false;
+  const dniWMiesiacu = [
+    31,
+    (rok % 4 === 0 && rok % 100 !== 0) || (rok % 400 === 0) ? 29 : 28,
+    31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+  ];
+  if (dzien < 1 || dzien > dniWMiesiacu[miesiac - 1]) return false;
 
   return true;
 };
@@ -150,6 +173,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
   const [text, setText] = useState('');
   const [dataZadania, setDataZadania] = useState('');
+  const [godzinaZadania, setGodzinaZadania] = useState('');
   const [typPowtarzania, setTypPowtarzania] = useState('jednorazowe');
   const [interwalDni, setInterwalDni] = useState('');
   const [czyRotowac, setCzyRotowac] = useState(false);
@@ -211,6 +235,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
     setEdytowaneId(null);
     setText('');
     setDataZadania('');
+    setGodzinaZadania('');
     setTypPowtarzania('jednorazowe');
     setInterwalDni('');
     setCzyRotowac(false);
@@ -225,6 +250,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
     setEdytowaneId(item.id);
     setText(item.text);
     setDataZadania(item.data && item.data !== 'Brak' ? item.data : '');
+    setGodzinaZadania(item.godzina || '');
     setTypPowtarzania(item.typPowtarzania || 'jednorazowe');
     setInterwalDni(item.interwalDni || '');
     setCzyRotowac(!!item.czyRotowac);
@@ -307,6 +333,12 @@ export default function ZadaniaWspolne({ navigation, route }) {
       return;
     }
 
+    if (!sprawdzFormatGodziny(godzinaZadania)) {
+      pokazKomunikat('Błąd', 'Wpisz poprawną godzinę w formacie GG:MM.');
+      return;
+    }
+    const finalnaGodzina = godzinaZadania.trim();
+
     const aktywneDni = Object.keys(wybraneDniTygodnia).filter((dzien) => wybraneDniTygodnia[dzien]);
     const wybraniLista = Object.keys(wybraniUczestnicy).filter((osoba) => wybraniUczestnicy[osoba]);
 
@@ -328,6 +360,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
               ...zadanie,
               text: text.trim(),
               data: finalnaData,
+              godzina: finalnaGodzina,
               typPowtarzania,
               czasPowtarzania: nazwaPowtarzania,
               interwalDni: interwalDni.trim(),
@@ -351,6 +384,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
         text: text.trim(),
         id: Math.random().toString(),
         data: finalnaData,
+        godzina: finalnaGodzina,
         czyWKalendarzu: true,
         typPowtarzania,
         czasPowtarzania: nazwaPowtarzania,
@@ -376,6 +410,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
     setText('');
     setDataZadania('');
+    setGodzinaZadania('');
     setTypPowtarzania('jednorazowe');
     setInterwalDni('');
     setCzyRotowac(false);
@@ -464,28 +499,25 @@ export default function ZadaniaWspolne({ navigation, route }) {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
-          <Text style={styles.normalTextMenu}>=</Text>
+        <TouchableOpacity style={styles.sidebarButton} onPress={() => setifopen(true)}>
+          <Text style={styles.sidebarText}>...</Text>
         </TouchableOpacity>
         <Text style={styles.whiteHeaderText}>Kto co?</Text>
-        <View style={{ width: 50, margin: 5 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.body}>
-        <View style={{ alignItems: 'center', width: '100%' }}>
+      <ScrollView>
+        <View style={styles.body}>
           <Text style={styles.blackHeaderText}>Zadania</Text>
-        </View>
 
-        <TouchableOpacity onPress={otworzDodawanie} style={styles.plusButton}>
-          <Text style={styles.plusButtonText}>Dodaj nowe zadanie</Text>
+        <TouchableOpacity onPress={otworzDodawanie} style={[{alignSelf:'flex-end'},styles.button]}>
+          <Text style={localStyles.buttonText}>Dodaj nowe zadanie</Text>
         </TouchableOpacity>
 
         <FlatList
           data={posortowaneZadania}
           keyExtractor={(item) => item.id}
           scrollEnabled={false}
-          style={{ width: '100%' }}
-          contentContainerStyle={{ alignItems: 'center' }}
+          contentContainerStyle={{marginTop:10}}
           renderItem={({ item }) => {
             const isRozwiniete = rozwinieteId === item.id;
 
@@ -501,41 +533,42 @@ export default function ZadaniaWspolne({ navigation, route }) {
             }
 
             return (
-              <View style={styles.zadanieItemContainer}>
-                <View style={styles.kartaZadania}>
+              <View style={localStyles.zadanieItemContainer}>
+                <View style={localStyles.okno}>
                   <TouchableOpacity onPress={() => setRozwinieteId(isRozwiniete ? null : item.id)} style={{ width: '100%' }}>
-                    <Text style={styles.kartaTytul}>
+                    <Text style={localStyles.kartaTytul}>
                       {item.text}
                     </Text>
 
-                    <View style={styles.kartaDolRzad}>
-                      <View style={styles.badgePowtorzenia}>
-                        <Text style={styles.badgeTekst}>{tekstPowtorzenia}</Text>
+                    <View style={localStyles.kartaDolRzad}>
+                      <View style={localStyles.badgePowtorzenia}>
+                        <Text style={localStyles.badgeTekst}>{tekstPowtorzenia}</Text>
                       </View>
-                      <Text style={[styles.kartaUczestnicy, item.czyRotowac && { fontWeight: 'bold', color: '#4e1f08' }]}>
+                      <Text style={[localStyles.kartaUczestnicy, item.czyRotowac && { fontWeight: 'bold', color: '#4e1f08' }]}>
                         {tekstUczestnikow}
                       </Text>
                     </View>
                   </TouchableOpacity>
 
                   {isRozwiniete && (
-                    <View style={styles.szczegoly}>
-                      <Text style={styles.szczegolyTekst}>Data startu: {item.data || 'Brak'}</Text>
-                      <Text style={styles.szczegolyTekst}>Dodane przez: {item.dodanyPrzez || 'Nieznany'}</Text>
+                    <View style={localStyles.okno}>
+                      <Text style={localStyles.text}>Data startu: {item.data || 'Brak'}</Text>
+                      <Text style={localStyles.text}>Godzina: {item.godzina || 'Brak'}</Text>
+                      <Text style={localStyles.text}>Dodane przez: {item.dodanyPrzez || 'Nieznany'}</Text>
 
-                      <View style={styles.szczegolyPrzyciskiRow}>
+                      <View style={{flexDirection: 'row'}}>
                         <TouchableOpacity onPress={() => otworzEdycje(item)}>
-                          <Text style={[styles.przyciskTekst, { color: '#1f3db8b4' }]}>Edytuj</Text>
+                          <Text style={[localStyles.text, { color: '#1f3db8b4' }]}>Edytuj</Text>
                         </TouchableOpacity>
 
                         {item.czyRotowac && (
                           <TouchableOpacity onPress={() => przesunRotacje(item.id)}>
-                            <Text style={[styles.przyciskTekst, { color: '#2b6e3fb4' }]}>Następna osoba</Text>
+                            <Text style={[localStyles.text, { color: '#2b6e3fb4' }]}>Następna osoba</Text>
                           </TouchableOpacity>
                         )}
 
                         <TouchableOpacity onPress={() => usunZadanie(item.id)}>
-                          <Text style={[styles.przyciskTekst, { color: '#b13333b4' }]}>Usuń</Text>
+                          <Text style={[localStyles.text, { color: '#b13333b4' }]}>Usuń</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -544,71 +577,78 @@ export default function ZadaniaWspolne({ navigation, route }) {
               </View>
             );
           }}
-        />
-
+          />
         <Modal
           transparent={true}
           visible={openAdd}
           onRequestClose={() => setOpenAdd(false)}
         >
-          <ScrollView contentContainerStyle={styles.modalOverlay}>
-            <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>
+            <View style={localStyles.modalTlo}>
+            <ScrollView>
+            <View style={localStyles.modalContent}>
+              <Text style={[{fontSize: 20},styles.blackHeaderText]}>
                 {edytowaneId !== null ? 'Edytuj zadanie' : 'Nowe zadanie'}
               </Text>
 
               <TextInput
-                style={styles.inputText}
+                style={[{fontSize: 10,padding:5},styles.inputText]}
                 placeholder='treść zadania'
                 onChangeText={(val) => setText(val)}
                 value={text}
               />
 
               <TextInput
-                style={styles.inputText}
-                placeholder='data rozpoczęcia (DD.MM.RRRR)'
+                style={[{fontSize: 10,padding:5},styles.inputText]}
+                placeholder='data rozpoczęcia (RRRR-MM-DD)'
                 onChangeText={(val) => setDataZadania(val)}
                 value={dataZadania}
               />
 
-              <Text style={[styles.normalText, { fontSize: 18, marginTop: 10 }]}>Powtarzanie:</Text>
+              <TextInput
+                style={[{fontSize: 10,padding:5},styles.inputText]}
+                placeholder='godzina (GG:MM)'
+                onChangeText={(val) => setGodzinaZadania(val)}
+                value={godzinaZadania}
+              />
+
+              <Text style={localStyles.modalText}>Powtarzanie</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 5 }}>
                 <TouchableOpacity
-                  style={[styles.chipButton, typPowtarzania === 'jednorazowe' && styles.chipActive]}
+                  style={[localStyles.chipButton, typPowtarzania === 'jednorazowe' && {backgroundColor: '#3a0e00bb'}]}
                   onPress={() => {
                     setTypPowtarzania('jednorazowe');
                     setCzyRotowac(false);
                   }}
                 >
-                  <Text style={[styles.chipText, typPowtarzania === 'jednorazowe' && styles.chipTextActive]}>Jednorazowe</Text>
+                  <Text style={[localStyles.chipText, typPowtarzania === 'jednorazowe' && {color: '#dfdfdf'}]}>Jednorazowe</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.chipButton, typPowtarzania === 'codziennie' && styles.chipActive]}
+                  style={[localStyles.chipButton, typPowtarzania === 'codziennie' && {backgroundColor: '#3a0e00bb'}]}
                   onPress={() => setTypPowtarzania('codziennie')}
                 >
-                  <Text style={[styles.chipText, typPowtarzania === 'codziennie' && styles.chipTextActive]}>Codziennie</Text>
+                  <Text style={[localStyles.chipText, typPowtarzania === 'codziennie' && {color: '#dfdfdf'}]}>Codziennie</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.chipButton, typPowtarzania === 'co_tydzien' && styles.chipActive]}
+                  style={[localStyles.chipButton, typPowtarzania === 'co_tydzien' && {backgroundColor: '#3a0e00bb'}]}
                   onPress={() => setTypPowtarzania('co_tydzien')}
                 >
-                  <Text style={[styles.chipText, typPowtarzania === 'co_tydzien' && styles.chipTextActive]}>Co tydzień</Text>
+                  <Text style={[localStyles.chipText, typPowtarzania === 'co_tydzien' && {color: '#dfdfdf'}]}>Co tydzień</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.chipButton, typPowtarzania === 'co_ile_dni' && styles.chipActive]}
+                  style={[localStyles.chipButton, typPowtarzania === 'co_ile_dni' && {backgroundColor: '#3a0e00bb'}]}
                   onPress={() => setTypPowtarzania('co_ile_dni')}
                 >
-                  <Text style={[styles.chipText, typPowtarzania === 'co_ile_dni' && styles.chipTextActive]}>Co X dni</Text>
+                  <Text style={[localStyles.chipText, typPowtarzania === 'co_ile_dni' && {color: '#dfdfdf'}]}>Co X dni</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.chipButton, typPowtarzania === 'dni_tygodnia' && styles.chipActive]}
+                  style={[localStyles.chipButton, typPowtarzania === 'dni_tygodnia' && {backgroundColor: '#3a0e00bb'}]}
                   onPress={() => setTypPowtarzania('dni_tygodnia')}
                 >
-                  <Text style={[styles.chipText, typPowtarzania === 'dni_tygodnia' && styles.chipTextActive]}>Dni tygodnia</Text>
+                  <Text style={[localStyles.chipText, typPowtarzania === 'dni_tygodnia' && {color: '#dfdfdf'}]}>Dni tygodnia</Text>
                 </TouchableOpacity>
               </View>
 
@@ -624,12 +664,12 @@ export default function ZadaniaWspolne({ navigation, route }) {
 
               {typPowtarzania === 'dni_tygodnia' && (
                 <View style={{ width: '100%', marginVertical: 5, paddingHorizontal: 5 }}>
-                  <Text style={[styles.normalText, { fontSize: 14, textAlign: 'center', marginBottom: 5 }]}>Wybierz dni tygodnia:</Text>
+                  <Text style={localStyles.modalText}>Wybierz dni tygodnia</Text>
                   {dniTygodniaLista.map((dzien) => (
                     <View key={dzien} style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 3, justifyContent: 'space-between', paddingHorizontal: 20 }}>
                       <Text style={{ fontSize: 16, fontFamily: 'common font' }}>{dzien}</Text>
                       <Checkbox
-                        style={styles.checkboxStyle}
+                        style={styles.checkBox}
                         value={wybraneDniTygodnia[dzien]}
                         onValueChange={() => przelaczDzieńTygodnia(dzien)}
                         color={wybraneDniTygodnia[dzien] ? '#4e1f08de' : undefined}
@@ -639,7 +679,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
                 </View>
               )}
 
-              <Text style={[styles.normalText, { fontSize: 18, marginTop: 10 }]}>Przypisz wykonawców:</Text>
+              <Text style={localStyles.modalText}>Przypisz wykonawców</Text>
               <View style={{ width: '100%', marginVertical: 5, paddingHorizontal: 5 }}>
                 {listaCzlonkow.length === 0 ? (
                   <Text style={{ fontSize: 14, fontStyle: 'italic', color: '#555', textAlign: 'center', marginVertical: 5 }}>
@@ -650,7 +690,7 @@ export default function ZadaniaWspolne({ navigation, route }) {
                     <View key={osoba} style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 3, justifyContent: 'space-between', paddingHorizontal: 20 }}>
                       <Text style={{ fontSize: 16, fontFamily: 'common font' }}>{osoba}</Text>
                       <Checkbox
-                        style={styles.checkboxStyle}
+                        style={styles.checkBox}
                         value={!!wybraniUczestnicy[osoba]}
                         onValueChange={() => przelaczUczestnika(osoba)}
                         color={wybraniUczestnicy[osoba] ? '#4e1f08de' : undefined}
@@ -661,35 +701,37 @@ export default function ZadaniaWspolne({ navigation, route }) {
               </View>
 
               {typPowtarzania !== 'jednorazowe' && (
-                <View style={styles.rotacjaBox}>
-                  <View style={{ flex: 1, paddingRight: 10 }}>
-                    <Text style={{ fontSize: 16, fontWeight: 'bold', fontFamily: 'common font' }}>
+                <View style={styles.panel}>
+                  <View style={{ flex: 1 , flexDirection: 'row'}}>
+                    <Text style={{ fontSize: 16, fontWeight: 'bold', fontFamily: 'common font' , marginRight: 10}}>
                       Rotuj wykonawców po kolei
                     </Text>
-                    <Text style={{ fontSize: 12, color: '#444', fontFamily: 'common font' }}>
-                      Automatycznie zmienia osobę przy każdym powtórzeniu zadania (jeśli nikogo nie zaznaczysz, rotuje wszystkich).
-                    </Text>
-                  </View>
-                  <Checkbox
-                    style={styles.checkboxStyle}
+                     <Checkbox
+                    style={styles.checkBox}
                     value={czyRotowac}
                     onValueChange={setCzyRotowac}
                     color={czyRotowac ? '#4e1f08de' : undefined}
-                  />
+                  />                  
+                  </View>
+                    <Text style={{ fontSize: 12, color: '#444', fontFamily: 'common font' }}>
+                      Automatycznie zmienia osobę przy każdym powtórzeniu zadania (jeśli nikogo nie zaznaczysz, rotuje wszystkich).
+                    </Text>
+                 
                 </View>
               )}
-
-              <View style={styles.modalButtonsRow}>
-                <Button onPress={() => setOpenAdd(false)} title='Anuluj' color='#6b3727' />
-                <Button
-                  onPress={dodajLubEdytujZadanie}
-                  title={edytowaneId !== null ? 'Zapisz' : 'Dodaj'}
-                  color='#3a0e00bb'
-                />
+              <View style={localStyles.modalRow}>
+                <TouchableOpacity onPress={() => setOpenAdd(false)} style={styles.button}>
+                  <Text style={[{fontSize: 10},localStyles.buttonText]}>Anuluj</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={dodajLubEdytujZadanie} style={styles.button}>
+                  <Text style={[{fontSize: 10},localStyles.buttonText]}>Dodaj</Text>
+                </TouchableOpacity>
               </View>
-            </View>
-          </ScrollView>
-        </Modal>
+            </View>  
+            </ScrollView>          
+          </View>
+        </Modal>     
+        </View>
       </ScrollView>
 
       {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)} /> : null}
@@ -698,112 +740,26 @@ export default function ZadaniaWspolne({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    minHeight: 800,
-  },
-  header: {
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingTop: 30,
-    paddingHorizontal: 5,
-  },
-  normalText: {
-    fontSize: 22,
+const localStyles = StyleSheet.create({
+  text:{    
+    fontSize: 15,
     color: 'black',
     fontFamily: 'common font',
-    textAlign: 'left',
-    marginTop: 5,
+    fontWeight:'400',
+    margin:3,
+    padding:5, 
   },
-  normalTextMenu: {
-    fontSize: 22,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'left',
-  },
-  body: {
-    flexGrow: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    padding: 10,
-  },
-  whiteHeaderText: {
-    fontWeight: 'bold',
-    fontSize: 36,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    flex: 1,
-  },
-  blackHeaderText: {
-    fontWeight: 'bold',
-    fontSize: 40,
-    marginBottom: 5,
-    marginTop: 10,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  plusButton: {
-    backgroundColor: '#3a0e00bb',
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 5,
-    marginVertical: 10,
-  },
-  plusButtonText: {
-    fontSize: 16,
-    color: 'white',
-    fontFamily: 'common font',
-    fontWeight: 'bold',
-    textAlign: 'center',
-  },
-  inputText: {
-    borderWidth: 2,
-    borderColor: '#313131',
-    fontSize: 18,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    padding: 5,
-    margin: 5,
-    width: '100%',
-    backgroundColor: '#fff',
-  },
-  menuButton: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    width: 50,
-    height: 50,
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 5,
-  },
-  zadanieItemContainer: {
-    width: '100%',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#d3bca8',
-    paddingBottom: 8,
-    marginBottom: 8,
-  },
-  kartaZadania: {
-    width: '92%',
-    backgroundColor: '#ece6df',
-    borderWidth: 1.5,
-    borderColor: '#313131',
-    borderRadius: 4,
-    marginVertical: 4,
-    padding: 12,
+  okno:{
+    width: '85%',
+    maxWidth: '85%',
+    alignSelf: 'center',
+    padding:10,
+    borderWidth: 1,
+    backgroundColor: '#ffdfc79a',
+    borderColor: '#b8b8b8be',
+    borderRadius:5,
+    margin:5,
+    overflow: 'hidden',
   },
   kartaTytul: {
     fontSize: 22,
@@ -812,6 +768,9 @@ const styles = StyleSheet.create({
     color: 'black',
     textAlign: 'center',
     marginBottom: 8,
+    flexShrink: 1,
+    wordBreak: 'break-word',
+    overflowWrap: 'anywhere',
   },
   kartaDolRzad: {
     flexDirection: 'row',
@@ -837,12 +796,7 @@ const styles = StyleSheet.create({
     fontFamily: 'common font',
     color: '#333',
     textAlign: 'right',
-    maxWidth: '60%',
-  },
-  checkboxStyle: {
-    width: 22,
-    height: 22,
-    marginLeft: 5,
+    margin: 5,
   },
   rotacjaBox: {
     flexDirection: 'row',
@@ -856,78 +810,68 @@ const styles = StyleSheet.create({
     padding: 10,
     marginTop: 10,
   },
-  modalOverlay: {
-    flexGrow: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 20,
-  },
-  modalContent: {
-    width: '85%',
-    backgroundColor: '#f1d1b7',
-    borderWidth: 2,
-    borderColor: '#313131',
-    borderRadius: 10,
-    padding: 20,
-    alignItems: 'center',
-  },
-  modalTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    fontFamily: 'common font',
-    marginBottom: 15,
-    color: 'black',
-  },
-  modalButtonsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    width: '100%',
-    marginTop: 15,
-  },
-  szczegoly: {
-    backgroundColor: '#d9d9d9',
-    borderWidth: 1,
-    borderColor: 'black',
-    padding: 8,
-    marginTop: 10,
-    width: '100%',
-  },
-  szczegolyTekst: {
-    fontSize: 16,
-    fontFamily: 'common font',
-    marginVertical: 2,
-  },
-  szczegolyPrzyciskiRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 8,
-    paddingHorizontal: 4,
-  },
-  przyciskTekst: {
-    fontSize: 16,
-    fontFamily: 'common font',
-    fontWeight: 'bold',
-    margin: 2,
-  },
+//przyciski do zmiany czestotliwosci
   chipButton: {
     backgroundColor: '#d3bca8',
     paddingVertical: 6,
     paddingHorizontal: 8,
-    borderRadius: 15,
+    borderRadius: 20,
     margin: 3,
     borderWidth: 1,
     borderColor: '#313131',
   },
-  chipActive: {
-    backgroundColor: '#4e1f08de',
-  },
   chipText: {
     fontSize: 13,
+    color: '#1d1d1d',
     fontFamily: 'common font',
-    color: 'black',
+    fontWeight:'600',
+    padding:5,
+    textAlign: 'center',
   },
-  chipTextActive: {
-    color: 'white',
+//style okienka
+  modalTlo:{
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContent:{
+    width:'90%',
+    alignSelf: 'center',
+    backgroundColor: '#f1c6a7',
+    borderWidth:2,
+    borderColor: '#af9079',
+    borderRadius:10,
+    padding:20,
+    margin:5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  modalRow:{
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    width: '100%',
+  },
+  modalText:{
+    fontFamily: 'common font',
+    fontSize: 18,
+    textAlign: 'center',
+    fontWeight: '700',
+  },
+//lokalny przycisk - mniejszy niż w normal style
+  buttonText:{
+    fontSize: 18,
+    color: '#dfdfdf',
+    textShadowColor: 'black',
+    textShadowRadius: 3,
+    textShadowOffset:{width: 1, height: 1},
+    fontFamily: 'common font',
+    fontWeight:'500',
+    padding:5,
+    textAlign: 'center',
+    elevation:2,
   },
 });

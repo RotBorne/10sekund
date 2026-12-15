@@ -10,8 +10,8 @@ app.use(express.json());
 const pool = new pkg.Pool({
   user: 'postgres',
   host: 'localhost',
-  database: '10sekund',
-  password: '10sekund',
+  database: 'postgres',
+  password: '2137',
   port: 5432,
 });
 

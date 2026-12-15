@@ -3,8 +3,9 @@ import { StyleSheet, Text, View, TouchableOpacity, ScrollView, Platform } from '
 import { useFonts } from 'expo-font';
 import { useState, useEffect } from 'react';
 
-import Sidebar from "../scene/sidebar";
-import { getSessionUser } from './session';
+import Sidebar from "../components/sidebar";
+import { getSessionUser } from '../components/session';
+import {styles} from '../components/normalStyle'
 
 const API_URL = Platform.OS === 'web'
   ? 'http://localhost:5000'
@@ -102,8 +103,8 @@ export default function Statystyki({ navigation, route }) {
     <ScrollView>
       <View style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
-            <Text style={styles.normalText}>=</Text>
+          <TouchableOpacity style={styles.sidebarButton} onPress={() => setifopen(true)}>
+            <Text style={styles.sidebarText}>...</Text>
           </TouchableOpacity>
           <Text style={styles.whiteHeaderText}> Co Kto?</Text>
         </View>
@@ -122,13 +123,11 @@ export default function Statystyki({ navigation, route }) {
           </View>
 
           {komunikat !== '' ? (
-            <Text style={[styles.normalText, { color: 'red', textAlign: 'center', paddingHorizontal: 15 }]}>
+            <Text style={styles.error}>
               {komunikat}
             </Text>
           ) : statystyki.length === 0 ? (
-            <Text style={[styles.normalText, { textAlign: 'center', paddingHorizontal: 15 }]}>
-              Brak użytkowników w tej rodzinie.
-            </Text>
+            <Text style={styles.error}>Brak użytkowników w tej rodzinie.</Text>
           ) : (
             statystyki.map((osoba) => (
               <View
@@ -172,62 +171,6 @@ export default function Statystyki({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    minHeight: 800,
-  },
-  header: {
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    paddingTop: 30,
-  },
-  normalText: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'left',
-    marginTop: 20,
-  },
-  body: {
-    flex: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    minHeight: 500,
-  },
-  whiteHeaderText: {
-    flex: 1,
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  blackHeaderText: {
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    marginBottom: 10,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  menuButton: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    width: 50,
-    height: 50,
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 5,
-  },
+const localStyles = StyleSheet.create({
+ 
 });

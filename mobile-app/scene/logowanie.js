@@ -1,8 +1,19 @@
+//import bibliotek
 import { StatusBar } from 'expo-status-bar';
 import React, {useState} from 'react';
-import { StyleSheet, Text, View, ImageBackground, TouchableOpacity, TextInput, Platform, ScrollView } from 'react-native';
+import { 
+  StyleSheet, 
+  Text, 
+  View, 
+  TouchableOpacity, 
+  TextInput, 
+  Platform, 
+  ScrollView } from 'react-native';
 import { useFonts } from 'expo-font';
-import { setSessionUser } from './session';
+
+//import scen i komponentów
+import { setSessionUser } from '../components/session';
+import {styles} from '../components/normalStyle';
 
 const API_URL = Platform.OS === 'web' 
   ? 'http://localhost:5000/api/logowanie' 
@@ -33,7 +44,7 @@ export default function Logowanie({navigation}) {
 
       if (!response.ok) {
         // Serwer zwrócił błąd (np. status 400 lub 404)
-        setKomunikat(data.error || 'Nieprawidłowy login lub hasło!');
+        setKomunikat(data.error);
       } else {
         // Logowanie udane!
         setKomunikat('');
@@ -64,27 +75,30 @@ export default function Logowanie({navigation}) {
     <ScrollView>   
     <View style={styles.container}>
       <View style={styles.header}>
-      <Text style={styles.whiteHeaderText}>Co Kto?</Text>
+      <Text style={styles.whiteHeaderText}>Co? Kto?</Text>
       </View>
     <View style={styles.body}>
       <Text style={styles.blackHeaderText}>Logowanie</Text>
-      <Text style={styles.normalText}> Login: </Text>
-      <TextInput style={styles.inputText} placeholder="wpisz login" value={login} onChangeText={(val) => setLogin(val)} />
+      <View style={styles.panel}>
+      <Text style={styles.normalText}>Login: </Text>
+      <TextInput style={styles.inputText} placeholder="podaj login" value={login} onChangeText={(val) => setLogin(val)} />
       <Text style={styles.normalText}>Hasło: </Text>
-      <TextInput style={styles.inputText} placeholder="wpisz hasło" secureTextEntry={true} value={haslo} onChangeText={(val) => setHaslo(val)} />
+      <TextInput style={styles.inputText} placeholder="podaj hasło" secureTextEntry={true} value={haslo} onChangeText={(val) => setHaslo(val)} />
 
-      <TouchableOpacity onPress={handleLogin}>
-        <Text style={styles.button2}> Zaloguj się </Text>
+      <TouchableOpacity style={styles.button} onPress={handleLogin}>
+        <Text style={styles.buttonText}> Zaloguj się </Text>
       </TouchableOpacity>
+      
 
       {komunikat !== '' && (
         <Text style={styles.error}>{komunikat}</Text>
       )}
-
-      <Text style={styles.normalText}> Nie masz konta? </Text>
-      <TouchableOpacity onPress={() => navigation.navigate('Rejestracja')}>
-        <Text style={styles.button2}> Zarejestruj się </Text>
+      </View>
+      <Text style={localStyles.Text}> Nie masz konta? </Text>
+      <TouchableOpacity style={styles.button} onPress={() => navigation.navigate('Rejestracja')}>
+        <Text style={styles.buttonText}> Zarejestruj się </Text>
       </TouchableOpacity>
+
       <StatusBar style="auto" />
     </View>
     </View>
@@ -92,83 +106,12 @@ export default function Logowanie({navigation}) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    minHeight: 800,
-  },
-  conteiner2:{
-    flex: 1,
-    flexDirection: 'row',
-  },
-  header:{
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center', 
-    paddingTop: 30,
-  },
-  normalText:{    
-    fontSize: 30,
+const localStyles = StyleSheet.create({
+  Text:{    
+    fontSize: 18,
     color: 'black',
     fontFamily: 'common font',
-    textAlign: 'left',
-    marginTop: 20,
-  },
-  body:{
-    flex: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-  },
-  whiteHeaderText:{
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  blackHeaderText:{
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    paddingBottom: 10,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  button2:{
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    width: '60%',
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 30,
-    shadowColor: 'black',
-    shadowOffset: {width: 2, height: 2},
-    shadowOpacity: 0.25,
-    shadowRadius: 3,
-  },
-  inputText:{
-    borderWidth: 2,
-    borderColor: '#313131',
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    padding: 5,
-    margin:5,
-  },
-  error: {
-    fontSize: 25,
-    color: 'red',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    marginTop: 10,
+    fontWeight:'450',
+    paddingTop: 15,
   },
 });

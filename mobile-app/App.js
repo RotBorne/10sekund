@@ -1,8 +1,8 @@
 import React, {useState} from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-
 import { ValueContext } from './context/typ';
+
 import Rejestracja from './scene/rejestracja';
 import Logowanie from './scene/logowanie';
 import Nowarodzina from './scene/nowarodzina';
@@ -11,7 +11,7 @@ import Zadania from './scene/zadania';
 import ListaZakupow from './scene/listazakupow';
 import Statystyki from './scene/statystyki';
 import Ustawienia from './scene/ustawienia';
-import Sidebar from './scene/sidebar';
+import Sidebar from './components/sidebar';
 import Kalendarz from './scene/kalendarz';
 
 const Stack=createNativeStackNavigator();

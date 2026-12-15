@@ -1,3 +1,4 @@
+//import bibliotek
 import { StatusBar } from 'expo-status-bar';
 import {
   StyleSheet,
@@ -10,48 +11,56 @@ import {
 import { useFonts } from 'expo-font';
 import { useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Checkbox from 'expo-checkbox';
-import Sidebar from '../scene/sidebar';
-import { getSessionUser } from './session';
+import { Agenda, LocaleConfig } from 'react-native-calendars';
+import { useFocusEffect } from '@react-navigation/native';
+
+//import scen i komponentów
+import Sidebar from '../components/sidebar';
+import { getSessionUser } from '../components/session';
+import { styles } from '../components/normalStyle';
 
 const API_URL = Platform.OS === 'web'
   ? 'http://localhost:5000'
   : 'http://10.0.2.2:5000';
 
-const formatujDateNaPL = (d) => {
-  const dzien = String(d.getDate()).padStart(2, '0');
-  const miesiac = String(d.getMonth() + 1).padStart(2, '0');
-  const rok = d.getFullYear();
-  return `${dzien}.${miesiac}.${rok}`;
-};
-
-const formatujDateDoBazy = (d) => {
-  const rok = d.getFullYear();
-  const miesiac = String(d.getMonth() + 1).padStart(2, '0');
-  const dzien = String(d.getDate()).padStart(2, '0');
-  return `${rok}-${miesiac}-${dzien}`;
-};
-
-const pobierzPoczatekTygodnia = (data) => {
-  const d = new Date(data);
-  d.setHours(0, 0, 0, 0);
-  const dzienTygodnia = d.getDay();
-  const roznica = d.getDate() - dzienTygodnia + (dzienTygodnia === 0 ? -6 : 1);
-  return new Date(d.getFullYear(), d.getMonth(), roznica);
-};
-
-const parsujDatePL = (dataStr) => {
+// Zamienia 'RRRR-MM-DD' lub 'DD.MM.RRRR' na obiekt Date (bez błędu strefy czasowej UTC)
+function parsujDateNaObiekt(dataStr) {
   if (!dataStr || dataStr === 'Brak') return null;
-  const parts = dataStr.split('.');
-  if (parts.length !== 3) return null;
-  const dzien = parseInt(parts[0], 10);
-  const miesiac = parseInt(parts[1], 10) - 1;
-  const rok = parseInt(parts[2], 10);
-  if (Number.isNaN(dzien) || Number.isNaN(miesiac) || Number.isNaN(rok)) return null;
-  return new Date(rok, miesiac, dzien);
-};
+  const tekst = String(dataStr).trim();
 
-const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCzlonkow) => {
+  // Format RRRR-MM-DD
+  let match = tekst.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) {
+    const rok = Number(match[1]);
+    const miesiac = Number(match[2]);
+    const dzien = Number(match[3]);
+    const d = new Date(rok, miesiac - 1, dzien);
+    return (d.getFullYear() === rok && d.getMonth() === miesiac - 1 && d.getDate() === dzien) ? d : null;
+  }
+
+  // Format DD.MM.RRRR
+  match = tekst.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (match) {
+    const dzien = Number(match[1]);
+    const miesiac = Number(match[2]);
+    const rok = Number(match[3]);
+    const d = new Date(rok, miesiac - 1, dzien);
+    return (d.getFullYear() === rok && d.getMonth() === miesiac - 1 && d.getDate() === dzien) ? d : null;
+  }
+
+  return null;
+}
+
+// Zamienia obiekt Date na klucz 'RRRR-MM-DD' wymagany przez react-native-calendars
+function formatujKluczDaty(dateObj) {
+  if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return null;
+  const rok = dateObj.getFullYear();
+  const miesiac = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const dzien = String(dateObj.getDate()).padStart(2, '0');
+  return `${rok}-${miesiac}-${dzien}`;
+}
+
+function obliczWykonawceDlaDnia(item, dzienObj, liczbaWystapien, domyslnaListaCzlonkow) {
   const pula = (item.uczestnicy && item.uczestnicy.length > 0)
     ? item.uczestnicy
     : (domyslnaListaCzlonkow.length > 0 ? domyslnaListaCzlonkow : ['Domownicy']);
@@ -60,103 +69,9 @@ const obliczAktualnegoWykonawceNaDzien = (item, docelowaDataObj, domyslnaListaCz
   if (pula.length === 1) return pula[0];
 
   const przesuniecie = item.przesuniecieRotacji || 0;
-  const start = parsujDatePL(item.data);
-
-  if (!start || item.typPowtarzania === 'jednorazowe') {
-    const idx = ((przesuniecie % pula.length) + pula.length) % pula.length;
-    return pula[idx];
-  }
-
-  const dzis = new Date(docelowaDataObj);
-  dzis.setHours(0, 0, 0, 0);
-  start.setHours(0, 0, 0, 0);
-
-  const msWDniu = 1000 * 60 * 60 * 24;
-  const roznicaDni = Math.floor((dzis - start) / msWDniu);
-
-  if (roznicaDni < 0) {
-    const idx = ((przesuniecie % pula.length) + pula.length) % pula.length;
-    return pula[idx];
-  }
-
-  let liczbaWystapien = 0;
-
-  if (item.typPowtarzania === 'codziennie') {
-    liczbaWystapien = roznicaDni;
-  } else if (item.typPowtarzania === 'co_tydzien') {
-    liczbaWystapien = Math.floor(roznicaDni / 7);
-  } else if (item.typPowtarzania === 'co_ile_dni') {
-    const interwal = Math.max(1, parseInt(item.interwalDni, 10) || 1);
-    liczbaWystapien = Math.floor(roznicaDni / interwal);
-  } else if (item.typPowtarzania === 'dni_tygodnia' && Array.isArray(item.dniTygodnia) && item.dniTygodnia.length > 0) {
-    const mapaDni = {
-      'Niedziela': 0,
-      'Poniedziałek': 1,
-      'Wtorek': 2,
-      'Środa': 3,
-      'Czwartek': 4,
-      'Piątek': 5,
-      'Sobota': 6,
-    };
-    const wybraneNumeryDni = item.dniTygodnia.map((d) => mapaDni[d]);
-
-    let licznik = 0;
-    const tempDate = new Date(start);
-    while (tempDate < dzis) {
-      if (wybraneNumeryDni.includes(tempDate.getDay())) {
-        licznik++;
-      }
-      tempDate.setDate(tempDate.getDate() + 1);
-    }
-    liczbaWystapien = licznik;
-  }
-
   const indeks = (((liczbaWystapien + przesuniecie) % pula.length) + pula.length) % pula.length;
   return pula[indeks];
-};
-
-const czyZadaniePasujeDoDnia = (zadanie, dataDniaObj) => {
-  const dataStartuObj = parsujDatePL(zadanie.data);
-  if (!dataStartuObj) return false;
-
-  const dzienStartu = new Date(dataStartuObj);
-  dzienStartu.setHours(0, 0, 0, 0);
-
-  const dzienDocelowy = new Date(dataDniaObj);
-  dzienDocelowy.setHours(0, 0, 0, 0);
-
-  if (dzienDocelowy < dzienStartu) return false;
-
-  const typ = zadanie.typPowtarzania || 'jednorazowe';
-
-  if (typ === 'jednorazowe') {
-    return dzienDocelowy.getTime() === dzienStartu.getTime();
-  }
-
-  if (typ === 'codziennie') {
-    return true;
-  }
-
-  if (typ === 'co_tydzien') {
-    const roznicaDni = Math.round((dzienDocelowy - dzienStartu) / (1000 * 60 * 60 * 24));
-    return roznicaDni >= 0 && roznicaDni % 7 === 0;
-  }
-
-  if (typ === 'co_ile_dni') {
-    const interwal = parseInt(zadanie.interwalDni, 10);
-    if (!interwal || interwal <= 0) return false;
-    const roznicaDni = Math.round((dzienDocelowy - dzienStartu) / (1000 * 60 * 60 * 24));
-    return roznicaDni >= 0 && roznicaDni % interwal === 0;
-  }
-
-  if (typ === 'dni_tygodnia') {
-    const nazwyDni = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
-    const nazwaDnia = nazwyDni[dzienDocelowy.getDay()];
-    return Array.isArray(zadanie.dniTygodnia) && zadanie.dniTygodnia.includes(nazwaDnia);
-  }
-
-  return false;
-};
+}
 
 export default function Kalendarz({ navigation, route }) {
   const currentUser = route?.params?.user || getSessionUser();
@@ -167,362 +82,340 @@ export default function Kalendarz({ navigation, route }) {
   const storage_wspolne = `@wspolne-zadania-${kodRodziny}`;
   const storage_czlonkowie = `@rodzina-czlonkowie-${kodRodziny}`;
 
-  const [ifopen, setifopen] = useState(false);
-  const [zadaniaKalendarza, setZadaniaKalendarza] = useState([]);
+  const [zadaniaOsobiste, setZadaniaOsobiste] = useState([]);
+  const [zadaniaWspolne, setZadaniaWspolne] = useState([]);
   const [listaCzlonkow, setListaCzlonkow] = useState([]);
-  const [poczatekTygodnia, setPoczatekTygodnia] = useState(pobierzPoczatekTygodnia(new Date()));
+  const [ifopen, setifopen] = useState(false);
 
   const [fontsLoaded] = useFonts({
     'common font': require('../assets/OpenSans-VariableFont_wdth,wght.ttf'),
   });
 
-  const pobierzWszystkieZadaniaKalendarza = useCallback(async () => {
-    try {
-      const [zapisaneIndywidualne, zapisaneWspolne, zapisaniCzlonkowie] = await Promise.all([
-        AsyncStorage.getItem(storage_zadania),
-        AsyncStorage.getItem(storage_wspolne),
-        AsyncStorage.getItem(storage_czlonkowie),
-      ]);
+  LocaleConfig.locales['polska'] = {
+    monthNames: [
+      'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
+      'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień',
+    ],
+    monthNamesShort: ['sty.', 'lut.', 'mar.', 'kwi.', 'maj', 'cze.', 'lip.', 'sie.', 'wrz.', 'paź.', 'lis.', 'gru.'],
+    dayNames: ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'],
+    dayNamesShort: ['pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.', 'ndz.'],
+    today: 'dzisiaj',
+  };
+  LocaleConfig.defaultLocale = 'polska';
 
+  const wczytajWszystkieDane = useCallback(async () => {
+    try {
+      // 1. Zadania z profilu (osobiste)
+      const zapisaneOsobiste = await AsyncStorage.getItem(storage_zadania);
+      setZadaniaOsobiste(zapisaneOsobiste ? JSON.parse(zapisaneOsobiste) : []);
+
+      // 2. Zadania wspólne z zadania.js
+      const zapisaneWspolne = await AsyncStorage.getItem(storage_wspolne);
+      setZadaniaWspolne(zapisaneWspolne ? JSON.parse(zapisaneWspolne) : []);
+
+      // 3. Członkowie rodziny (API z fallbackiem do AsyncStorage)
+      if (kodRodziny && kodRodziny !== 'brak_kodu') {
+        try {
+          const response = await fetch(`${API_URL}/api/rodzina/${encodeURIComponent(kodRodziny)}/czlonkowie`);
+          if (response.ok) {
+            const pobraniCzlonkowie = await response.json();
+            const loginy = Array.isArray(pobraniCzlonkowie)
+              ? pobraniCzlonkowie.map((c) => (typeof c === 'string' ? c : c?.login)).filter(Boolean)
+              : [];
+            if (loginy.length > 0) {
+              setListaCzlonkow(loginy);
+              await AsyncStorage.setItem(storage_czlonkowie, JSON.stringify(loginy));
+              return;
+            }
+          }
+        } catch (apiError) {
+          console.log('Brak połączenia z API, pobieram członków z pamięci lokalnej:', apiError);
+        }
+      }
+
+      const zapisaniCzlonkowie = await AsyncStorage.getItem(storage_czlonkowie);
       if (zapisaniCzlonkowie) {
         setListaCzlonkow(JSON.parse(zapisaniCzlonkowie));
+      } else {
+        const domyslny = currentUser?.login || currentUser?.nazwa || 'Użytkownik';
+        setListaCzlonkow([domyslny]);
       }
-
-      let wszystkie = [];
-      if (zapisaneIndywidualne !== null) {
-        const prywatne = JSON.parse(zapisaneIndywidualne).map((z) => ({
-          ...z,
-          isWspolne: false,
-          czyWKalendarzu: z.czyWKalendarzu ?? true,
-        }));
-        wszystkie = [...wszystkie, ...prywatne];
-      }
-      if (zapisaneWspolne !== null) {
-        const wspolne = JSON.parse(zapisaneWspolne).map((z) => ({
-          ...z,
-          isWspolne: true,
-          czyWKalendarzu: z.czyWKalendarzu ?? true,
-        }));
-        wszystkie = [...wszystkie, ...wspolne];
-      }
-
-      const przefiltrowane = wszystkie.filter((zadanie) => zadanie.czyWKalendarzu !== false);
-      setZadaniaKalendarza(przefiltrowane);
     } catch (error) {
-      console.error('Błąd podczas pobierania zadań kalendarza:', error);
+      console.error('Błąd podczas wczytywania danych do kalendarza:', error);
     }
-  }, [storage_zadania, storage_wspolne, storage_czlonkowie]);
+  }, [storage_zadania, storage_wspolne, storage_czlonkowie, kodRodziny, currentUser]);
 
   useEffect(() => {
-    pobierzWszystkieZadaniaKalendarza();
-  }, [pobierzWszystkieZadaniaKalendarza]);
+    wczytajWszystkieDane();
+  }, [wczytajWszystkieDane]);
 
-  useEffect(() => {
-    if (!navigation?.addListener) return;
-    const unsubscribe = navigation.addListener('focus', () => {
-      pobierzWszystkieZadaniaKalendarza();
-    });
-    return unsubscribe;
-  }, [navigation, pobierzWszystkieZadaniaKalendarza]);
-
-  const przelaczWykonaneWKalendarzu = async (item, dzienObj, nowyStan) => {
-    if (!item.isWspolne) return;
-
-    const dataWyswietlana = dzienObj.displayDate;
-    const bazoweId = item.oryginalneId || item.id;
-
-    const zapisaneWspolne = await AsyncStorage.getItem(storage_wspolne);
-    if (zapisaneWspolne) {
-      let listaWspolnych = JSON.parse(zapisaneWspolne);
-      const czyIstniejeWspolne = listaWspolnych.some((z) => z.id === bazoweId);
-
-      if (czyIstniejeWspolne) {
-        listaWspolnych = listaWspolnych.map((zadanie) => {
-          if (zadanie.id === bazoweId) {
-            const wykorDni = zadanie.wykonaneDni || {};
-            return {
-              ...zadanie,
-              wykonaneDni: { ...wykorDni, [dataWyswietlana]: nowyStan },
-            };
-          }
-          return zadanie;
-        });
-        await AsyncStorage.setItem(storage_wspolne, JSON.stringify(listaWspolnych));
-
-        if (nowyStan && item.id_zadania) {
-          try {
-            await fetch(`${API_URL}/api/wykonania`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                id_zadania: item.id_zadania,
-                id_uzytkownika: idUzytkownika,
-                data_wykonania: dzienObj.isoDate,
-              }),
-            });
-          } catch (err) {
-            console.error('Błąd synchronizacji z tabelą czas_wykonania:', err);
-          }
-        }
-
-        pobierzWszystkieZadaniaKalendarza();
-      }
-    }
-  };
-
-  const dniTygodniaNazwy = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
-  const dniTygodnia = dniTygodniaNazwy.map((nazwa, index) => {
-    const d = new Date(poczatekTygodnia);
-    d.setDate(poczatekTygodnia.getDate() + index);
-    return {
-      nazwa,
-      objDate: new Date(d),
-      isoDate: formatujDateDoBazy(d),
-      displayDate: formatujDateNaPL(d),
-    };
-  });
-
-  const koniecTygodnia = new Date(poczatekTygodnia);
-  koniecTygodnia.setDate(koniecTygodnia.getDate() + 6);
-  const zakresEtykieta = `${formatujDateNaPL(poczatekTygodnia).slice(0, 5)} - ${formatujDateNaPL(koniecTygodnia).slice(0, 5)}`;
-
-  const poprzedniTydzien = () => {
-    const nowaData = new Date(poczatekTygodnia);
-    nowaData.setDate(nowaData.getDate() - 7);
-    setPoczatekTygodnia(nowaData);
-  };
-
-  const nastepnyTydzien = () => {
-    const nowaData = new Date(poczatekTygodnia);
-    nowaData.setDate(nowaData.getDate() + 7);
-    setPoczatekTygodnia(nowaData);
-  };
+  // Odświeża dane po powrocie na ekran Kalendarza
+  useFocusEffect(
+    useCallback(() => {
+      wczytajWszystkieDane();
+    }, [wczytajWszystkieDane])
+  );
 
   if (!fontsLoaded) {
     return <Text>błąd przy ładowaniu czcionki</Text>;
   }
 
-  return (
-    <ScrollView>
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity style={styles.menuButton} onPress={() => setifopen(true)}>
-            <Text style={styles.normalTextMenu}>=</Text>
-          </TouchableOpacity>
-          <Text style={styles.whiteHeaderText}> Co Kto?</Text>
+  // Buduje słownik { 'RRRR-MM-DD': [wpisy] } dla komponentu Agenda
+  const zbudujItemsAgendy = () => {
+    const items = {};
+
+    const dodajWpis = (kluczDaty, wpis) => {
+      if (!kluczDaty) return;
+      if (!items[kluczDaty]) {
+        items[kluczDaty] = [];
+      }
+      items[kluczDaty].push(wpis);
+    };
+
+    // A) Zadania z profilu (profil.js)
+    zadaniaOsobiste.forEach((item) => {
+      if (item.czyWKalendarzu === false) return;
+      const dataObj = parsujDateNaObiekt(item.data);
+      if (!dataObj) return;
+
+      const klucz = formatujKluczDaty(dataObj);
+      dodajWpis(klucz, {
+        id: `osobiste-${item.id}`,
+        name: item.text,
+        zrodlo: 'Osobiste',
+        wykonane: !!item.wykonane,
+        godzina: null,
+        wykonawca: null,
+      });
+    });
+
+    // B) Zadania wspólne (zadania.js) — z uwzględnieniem powtarzania i rotacji
+    const dzis = new Date();
+    dzis.setHours(0, 0, 0, 0);
+    const koniecZakresu = new Date(dzis);
+    koniecZakresu.setDate(koniecZakresu.getDate() + 60);
+
+    const mapaDni = {
+      'Niedziela': 0,
+      'Poniedziałek': 1,
+      'Wtorek': 2,
+      'Środa': 3,
+      'Czwartek': 4,
+      'Piątek': 5,
+      'Sobota': 6,
+    };
+
+    zadaniaWspolne.forEach((item) => {
+      const startObj = parsujDateNaObiekt(item.data);
+      if (!startObj) return;
+      startObj.setHours(0, 0, 0, 0);
+
+      const typ = item.typPowtarzania || 'jednorazowe';
+      const wykonawcyTekst = item.uczestnicy && item.uczestnicy.length > 0
+        ? item.uczestnicy.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(', ')
+        : 'Wszyscy';
+
+      if (typ === 'jednorazowe') {
+        const klucz = formatujKluczDaty(startObj);
+        const wykonawca = item.czyRotowac
+          ? obliczWykonawceDlaDnia(item, startObj, 0, listaCzlonkow)
+          : wykonawcyTekst;
+
+        dodajWpis(klucz, {
+          id: `wspolne-${item.id}-${klucz}`,
+          name: item.text,
+          zrodlo: 'Wspólne',
+          godzina: item.godzina || null,
+          wykonawca,
+        });
+        return;
+      }
+
+      // Zadania powtarzalne: generujemy wystąpienia w zakresie [startObj, koniecZakresu]
+      const interwal = Math.max(1, parseInt(item.interwalDni, 10) || 1);
+      const wybraneNumeryDni = Array.isArray(item.dniTygodnia)
+        ? item.dniTygodnia.map((d) => mapaDni[d]).filter((n) => n !== undefined)
+        : [];
+
+      let wystapienieIndex = 0;
+      const cursor = new Date(startObj);
+
+      while (cursor <= koniecZakresu) {
+        let pasuje = false;
+
+        if (typ === 'codziennie') {
+          pasuje = true;
+        } else if (typ === 'co_tydzien') {
+          const diffDni = Math.round((cursor - startObj) / (1000 * 60 * 60 * 24));
+          pasuje = diffDni % 7 === 0;
+        } else if (typ === 'co_ile_dni') {
+          const diffDni = Math.round((cursor - startObj) / (1000 * 60 * 60 * 24));
+          pasuje = diffDni % interwal === 0;
+        } else if (typ === 'dni_tygodnia') {
+          pasuje = wybraneNumeryDni.includes(cursor.getDay());
+        }
+
+        if (pasuje) {
+          const klucz = formatujKluczDaty(cursor);
+          const wykonawca = item.czyRotowac
+            ? obliczWykonawceDlaDnia(item, cursor, wystapienieIndex, listaCzlonkow)
+            : wykonawcyTekst;
+
+          dodajWpis(klucz, {
+            id: `wspolne-${item.id}-${klucz}`,
+            name: item.text,
+            zrodlo: 'Wspólne',
+            godzina: item.godzina || null,
+            wykonawca,
+          });
+          wystapienieIndex++;
+        }
+
+        cursor.setDate(cursor.getDate() + 1);
+      }
+    });
+
+    return items;
+  };
+
+  const itemsAgendy = zbudujItemsAgendy();
+  const dzisiejszyKlucz = formatujKluczDaty(new Date());
+
+  const brakZadan = () => (
+    <Text style={localStyles.normal}>Brak zadań na ten dzień</Text>
+  );
+
+  const renderItem = (item) => (
+    <View
+      style={[
+        localStyles.kartaZadania,
+        item.zrodlo === 'Osobiste' ? localStyles.kartaOsobista : localStyles.kartaWspolna,
+      ]}
+    >
+      <View style={localStyles.naglowekKarty}>
+        <Text style={[localStyles.agendaText, item.wykonane && localStyles.wykonaneTekst]}>
+          {item.name}
+        </Text>
+        <Text style={localStyles.badgeZrodlo}>{item.zrodlo}</Text>
+      </View>
+
+      {(item.godzina || item.wykonawca) && (
+        <View style={localStyles.szczegolyKarty}>
+          {item.godzina ? <Text style={localStyles.metaTekst}>Godz.: {item.godzina}</Text> : null}
+          {item.wykonawca ? <Text style={localStyles.metaTekst}>Wykonawca: {item.wykonawca}</Text> : null}
         </View>
+      )}
+    </View>
+  );
 
-        <View style={styles.body}>
-          <Text style={styles.blackHeaderText}>Kalendarz</Text>
-
-          <View style={styles.tydzienPasek}>
-            <TouchableOpacity onPress={poprzedniTydzien} style={{ paddingHorizontal: 15 }}>
-              <Text style={styles.strzalkaText}>◀</Text>
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+        <View style={styles.container}>
+          <View style={[styles.header, { flexDirection: 'row' }]}>
+            <TouchableOpacity style={[styles.sidebarButton, { alignContent: 'center' }]} onPress={() => setifopen(true)}>
+              <Text style={styles.sidebarText}>...</Text>
             </TouchableOpacity>
-            <Text style={styles.zakresText}>{zakresEtykieta}</Text>
-            <TouchableOpacity onPress={nastepnyTydzien} style={{ paddingHorizontal: 15 }}>
-              <Text style={styles.strzalkaText}>▶</Text>
-            </TouchableOpacity>
+            <Text style={styles.whiteHeaderText}> Co Kto?</Text>
           </View>
 
-          {dniTygodnia.map((dzien) => {
-            const zadaniaDlaDnia = zadaniaKalendarza.filter((z) =>
-              czyZadaniePasujeDoDnia(z, dzien.objDate)
-            );
-
-            return (
-              <View key={dzien.isoDate} style={styles.dzienBox}>
-                <View style={styles.dzienNagłówek}>
-                  <Text style={styles.dzienNazwa}>{dzien.nazwa}</Text>
-                  <Text style={styles.dzienData}>{dzien.displayDate}</Text>
-                </View>
-
-                {zadaniaDlaDnia.length === 0 ? (
-                  <Text style={styles.brakZadanText}>Brak zadań</Text>
-                ) : (
-                  zadaniaDlaDnia.map((zadanie, idx) => {
-                    const czyWykonane = zadanie.wykonaneDni ? !!zadanie.wykonaneDni[dzien.displayDate] : false;
-
-                    let wykonawcaWDniu = '';
-                    if (zadanie.isWspolne && zadanie.czyRotowac) {
-                      const aktualnaOsoba = obliczAktualnegoWykonawceNaDzien(zadanie, dzien.objDate, listaCzlonkow);
-                      if (aktualnaOsoba) {
-                        wykonawcaWDniu = aktualnaOsoba.startsWith('@') ? aktualnaOsoba : `@${aktualnaOsoba}`;
-                      }
-                    } else if (zadanie.isWspolne && zadanie.uczestnicy && zadanie.uczestnicy.length > 0) {
-                      wykonawcaWDniu = zadanie.uczestnicy.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(', ');
-                    }
-
-                    return (
-                      <View key={`${zadanie.id}-${idx}`} style={styles.zadanieWiersz}>
-                        {zadanie.isWspolne && (
-                          <Checkbox
-                            style={styles.checkboxStyle}
-                            value={czyWykonane}
-                            onValueChange={(val) => przelaczWykonaneWKalendarzu(zadanie, dzien, val)}
-                            color={czyWykonane ? '#4e1f08de' : undefined}
-                          />
-                        )}
-                        <Text
-                          style={[
-                            styles.zadanieTresc,
-                            czyWykonane && zadanie.isWspolne && { textDecorationLine: 'line-through', color: '#777' },
-                          ]}
-                        >
-                          {zadanie.text}
-                        </Text>
-                        {wykonawcaWDniu ? (
-                          <Text style={styles.autorTekstSzary}>{wykonawcaWDniu}</Text>
-                        ) : null}
-                      </View>
-                    );
-                  })
-                )}
-              </View>
-            );
-          })}
+          <View style={styles.body}>
+            <Text style={styles.blackHeaderText}>Kalendarz</Text>
+            <Agenda
+              style={localStyles.agenda}
+              items={itemsAgendy}
+              selected={dzisiejszyKlucz}
+              renderItem={renderItem}
+              renderEmptyData={brakZadan}
+              theme={{
+                agendaKnobColor: '#7a4928',
+                agendaDayTextColor: '#5c3419',
+                agendaDayNumColor: '#2b1206',
+                agendaTodayColor: '#9c3d10',
+                selectedDayBackgroundColor: '#4e1f08',
+                selectedDayTextColor: '#fff7f0',
+                todayTextColor: '#9c3d10',
+                dotColor: '#6e2c0d',
+                selectedDotColor: '#fff7f0',
+                textSectionTitleColor: '#5c3419',
+                monthTextColor: '#3a1606',
+                arrowColor: '#5c3419',
+              }}
+            />
+          </View>
         </View>
-      </View>
+      </ScrollView>
 
       {ifopen ? <Sidebar navigation={navigation} onClose={() => setifopen(false)} /> : null}
       <StatusBar style="auto" />
-    </ScrollView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    minHeight: 800,
-  },
-  body: {
-    flex: 1,
-    backgroundColor: '#f1d1b7',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    minHeight: 500,
-    paddingBottom: 30,
-  },
-  header: {
-    width: '100%',
-    backgroundColor: '#4e1f08de',
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingTop: 30,
-    paddingHorizontal: 5,
-  },
-  whiteHeaderText: {
-    flex: 1,
-    fontWeight: 'bold',
-    fontSize: 36,
-    color: 'white',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  blackHeaderText: {
-    width: '100%',
-    fontWeight: 'bold',
-    fontSize: 40,
-    marginBottom: 5,
-    marginTop: 10,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-  },
-  normalTextMenu: {
-    fontSize: 22,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'left',
-  },
-  menuButton: {
-    fontSize: 30,
-    color: 'black',
-    fontFamily: 'common font',
-    textAlign: 'center',
-    width: 50,
-    height: 50,
-    backgroundColor: '#3a0e00bb',
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 5,
-  },
-  tydzienPasek: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  strzalkaText: {
-    fontSize: 24,
-    color: 'black',
-    fontFamily: 'common font',
-  },
-  zakresText: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: 'black',
-    fontFamily: 'common font',
-  },
-  dzienBox: {
-    width: '92%',
-    backgroundColor: 'rgba(255,255,255,0.85)',
-    borderWidth: 1,
-    borderColor: '#313131',
-    borderRadius: 4,
-    marginVertical: 5,
-    padding: 10,
-  },
-  dzienNagłówek: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#ccc',
-    paddingBottom: 4,
-    marginBottom: 6,
-  },
-  dzienNazwa: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: 'black',
-    fontFamily: 'common font',
-  },
-  dzienData: {
+const localStyles = StyleSheet.create({
+  normal: {
     fontSize: 20,
-    color: 'black',
+    textAlign: 'center',
+    fontWeight: '600',
+    color: '#4d4d4d',
+    fontStyle: 'italic',
+    marginTop: 20,
+  },
+  agenda: {
+    width: '100%',
+    minHeight: 450,
+    fontSize: 15,
     fontFamily: 'common font',
   },
-  brakZadanText: {
-    fontSize: 18,
-    color: '#666',
-    fontFamily: 'common font',
-    paddingVertical: 2,
+  kartaZadania: {
+    padding: 10,
+    marginVertical: 6,
+    marginHorizontal: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#a88972',
   },
-  zadanieWiersz: {
+  kartaOsobista: {
+    backgroundColor: '#fff3e6',
+  },
+  kartaWspolna: {
+    backgroundColor: '#f1c6a7',
+  },
+  naglowekKarty: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 4,
+    alignItems: 'center',
   },
-  checkboxStyle: {
-    width: 22,
-    height: 22,
+  badgeZrodlo: {
+    fontSize: 12,
+    fontFamily: 'common font',
+    fontWeight: 'bold',
+    color: '#3a0e00',
+    backgroundColor: 'rgba(255,255,255,0.6)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  szczegolyKarty: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  metaTekst: {
+    fontSize: 13,
+    fontFamily: 'common font',
+    color: '#333',
+  },
+  agendaText: {
+    fontSize: 17,
+    fontWeight: '600',
+    fontFamily: 'common font',
+    color: '#140602',
+    flexShrink: 1,
     marginRight: 8,
   },
-  zadanieTresc: {
-    fontSize: 20,
-    color: 'black',
-    fontFamily: 'common font',
-    flex: 1,
-  },
-  autorTekstSzary: {
-    fontSize: 18,
-    color: '#888888',
-    fontFamily: 'common font',
-    textAlign: 'right',
-    marginLeft: 10,
+  wykonaneTekst: {
+    textDecorationLine: 'line-through',
+    opacity: 0.6,
   },
 });
