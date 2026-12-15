@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 
-// Lekki mock React Native na potrzeby testów komponentowych w jsdom
+// Czyścimy DOM po każdym teście, żeby elementy nie zostawały w body
+afterEach(() => {
+  cleanup();
+});
+
+// Lekki mock RN, żeby odpalić komponent w jsdom bez całego natywnego środowiska
 vi.mock('react-native', () => ({
   View: ({ children, ...props }) => <div {...props}>{children}</div>,
   Text: ({ children, ...props }) => <span {...props}>{children}</span>,
@@ -23,7 +28,7 @@ vi.mock('react-native', () => ({
 
 import { View, Text, TextInput, TouchableOpacity } from 'react-native';
 
-// Komponent formularza niestandardowego zadania
+// Lokalny formularz do testowania logiki UI (nazwa, wspólny kalendarz, komunikat błędu)
 function FormularzNiestandardowegoZadania({ onDodaj, idUzytkownika, login }) {
   const [nazwa, setNazwa] = useState('');
   const [wspolnyKalendarz, setWspolnyKalendarz] = useState(false);
@@ -39,7 +44,7 @@ function FormularzNiestandardowegoZadania({ onDodaj, idUzytkownika, login }) {
     onDodaj({
       nazwa_zadania: nazwa.trim(),
       czy_w_kalendarzu: wspolnyKalendarz,
-      czy_wykonane: false,
+      czy_wykonane: false, // nowe zadanie zawsze startuje jako niewykonane
       id_uzytkownika: idUzytkownika,
       login,
     });
@@ -80,8 +85,8 @@ describe('1. Niestandardowe zadania — test komponentowy', () => {
     fireEvent.change(screen.getByPlaceholderText('Nazwa zadania'), {
       target: { value: 'Posprzątać balkon' },
     });
-    fireEvent.click(screen.getByText(/Wspólny kalendarz/i));
-    fireEvent.click(screen.getByText('Dodaj zadanie'));
+    fireEvent.click(screen.getByText(/Wspólny kalendarz/i)); // przełączamy na TAK
+    fireEvent.click(screen.getByRole('button', { name: /dodaj zadanie/i }));
 
     expect(onDodaj).toHaveBeenCalledTimes(1);
     expect(onDodaj).toHaveBeenCalledWith({
@@ -103,8 +108,8 @@ describe('1. Niestandardowe zadania — test komponentowy', () => {
         login="ola"
       />
     );
-const przyciski = screen.getAllByText('Dodaj zadanie');
-    fireEvent.click(przyciski[przyciski.length - 1]);
+
+    fireEvent.click(screen.getByRole('button', { name: /dodaj zadanie/i })); // klik przy pustym polu
 
     expect(screen.getByText('Wpisz nazwę zadania!')).toBeTruthy();
     expect(onDodaj).not.toHaveBeenCalled();
